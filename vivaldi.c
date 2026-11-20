@@ -24,7 +24,7 @@ typedef struct {
 	char *text;
 	char *nickname, *folderid;
 	unsigned int parent;
-	size_t displaylen; /* Length before the hidden nickname. */
+	size_t displaylen; /* Length of title and URL, before nickname. */
 } Entry;
 
 typedef struct {
@@ -582,7 +582,7 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 {
 	Entry *e = get_entry(sw, index);
 	const char *sep;
-	char *title, *url, *out;
+	char *title, *url, *nick, *head, *out;
 
 	(void)attrs;
 	*state |= ROW_MARKUP;
@@ -591,13 +591,24 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 	if (e == &up)
 		return g_strdup("<b>↰ ..</b>\n<span size=\"small\" alpha=\"70%\">Parent folder</span>");
 	sep = memchr(e->text, '\n', e->displaylen);
-	if (!sep)
-		return g_markup_escape_text(e->text, e->displaylen);
-	title = g_markup_escape_text(e->text, sep - e->text);
-	url = g_markup_escape_text(sep + 1, e->displaylen - (sep + 1 - e->text));
-	out = g_strdup_printf("<b>%s%s</b>\n<span size=\"small\" alpha=\"70%%\">%s%s</span>",
-	    e->url ? "" : "▸ ", title, e->url ? "" : "Folder · ", url);
+	title = g_markup_escape_text(e->text, sep ? (size_t)(sep - e->text) : e->displaylen);
+	if (e->nickname) {
+		nick = g_markup_escape_text(e->text + e->displaylen + 1, -1);
+		head = g_strdup_printf("<b>%s</b> <span size=\"small\" alpha=\"70%%\">[%s]</span>",
+		    title, nick);
+		g_free(nick);
+	} else if (sep) {
+		head = g_strdup_printf("<b>%s%s</b>", e->url ? "" : "▸ ", title);
+	} else {
+		return title;
+	}
 	g_free(title);
+	if (!sep)
+		return head;
+	url = g_markup_escape_text(sep + 1, e->displaylen - (sep + 1 - e->text));
+	out = g_strdup_printf("%s\n<span size=\"small\" alpha=\"70%%\">%s%s</span>",
+	    head, e->url ? "" : "Folder · ", url);
+	g_free(head);
 	g_free(url);
 	return out;
 }
