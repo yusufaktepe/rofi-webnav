@@ -16,15 +16,16 @@ Rebuild after a Rofi plugin ABI change (`make clean && make`).
 ## Usage
 
 ```sh
-rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 'Alt+t' -kb-custom-2 'Alt+f' -kb-move-word-forward 'Control+Right'
+rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 'Alt+t' -kb-custom-2 'Alt+f' -kb-custom-3 'Alt+n' -kb-move-word-forward 'Control+Right'
 ```
 
 Use `-eh 2` to reserve two text lines per row. For additional spacing without changing your main theme, append `-theme-str 'element { padding: 6px 10px; } listview { spacing: 3px; }'`.
 
 To try without installing, add `-plugin-path "$PWD"` while in the source directory.
 
-- `Alt+t`: switch between flat bookmarks and history, preserving the search. From folders, switch to history.
-- `Alt+f`: open the folder browser from bookmarks or history, or return to flat bookmarks from folders. Clears the search.
+- `Alt+t`: switch between flat bookmarks and history, preserving the search. From folders or nicknames, switch to history.
+- `Alt+f`: open the folder browser from bookmarks, history or nicknames, or return to flat bookmarks from folders. Clears the search.
+- `Alt+n`: open the global nickname-only list from any other view, or return to flat bookmarks. Clears the search.
 - `Enter`: open a URL, enter a folder, or select `..` to return to its parent.
 - `Esc`: close Rofi.
 
@@ -36,6 +37,7 @@ configuration {
     element-height: 2;
     kb-custom-1: "Alt+t";
     kb-custom-2: "Alt+f";
+    kb-custom-3: "Alt+n";
     kb-move-word-forward: "Control+Right";
 }
 ```
@@ -45,10 +47,12 @@ These settings (including row height) are global to Rofi; use the command-line f
 Example i3 binding:
 
 ```i3
-bindsym $mod+b exec --no-startup-id rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-move-word-forward Control+Right
+bindsym $mod+b exec --no-startup-id rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
 ```
 
-The default bookmark view is a flat list of bookmarks under the main Bookmarks root, including those inside nested folders. No folder rows appear until `Alt+f` is pressed. The separate folder browser starts inside the main Bookmarks root (`roots.bookmark_bar`), showing its direct children with folders first; enter a folder to show its direct children. The `..` row returns to its parent and stays visible during searches. Navigation clears the search. The current folder is remembered across Rofi launches. The flat bookmark list remains the default; press `Alt+f` to restore the last visited folder. The folder is saved when entering it or returning to its parent. If it was deleted, moved outside the main Bookmarks root, or saved in an excluded root by an older version, the folder browser opens in Bookmarks. Renaming or moving an existing folder preserves its identity. `Alt+t` from history always returns to the flat bookmark list. Other bookmarks, Mobile bookmarks and Trash are excluded from both bookmark views. The main Bookmarks container is not itself a selectable row.
+The default bookmark view is a flat list of bookmarks under the main Bookmarks root, including those inside nested folders. No folder rows appear until `Alt+f` is pressed. The separate folder browser starts inside the main Bookmarks root (`roots.bookmark_bar`), showing its direct children with folders first; enter a folder to show its direct children. The `..` row returns to its parent and stays visible during searches. Navigation clears the search. The current folder is remembered across Rofi launches. The flat bookmark list remains the default; press `Alt+f` to restore the last visited folder. The folder is saved when entering it or returning to its parent. If it was deleted, moved outside the main Bookmarks root, or saved in an excluded root by an older version, the folder browser opens in Bookmarks. Renaming or moving an existing folder preserves its identity. `Alt+t` from history always returns to the flat bookmark list. Other bookmarks, Mobile bookmarks and Trash are excluded from all bookmark views. The main Bookmarks container is not itself a selectable row.
+
+The Nicknames view includes only bookmarks with nonempty nicknames, including bookmarks in nested folders under the main Bookmarks root. It reuses the existing bookmark cache, preserves bookmark order and exact nickname priority, and does not change the remembered folder. The flat list still includes all bookmarks.
 
 Typing a Vivaldi bookmark nickname (for example, `gh`) matches the corresponding bookmark within the current view. An exact nickname match (Unicode case-insensitive) is promoted to the first row, ahead of title, URL and partial nickname matches. Duplicate exact nicknames retain their bookmark order. Press Enter to open the selected URL. Other matches follow Rofi's normal matching options.
 
@@ -60,13 +64,13 @@ The default profile is `$XDG_CONFIG_HOME/vivaldi/Default` (normally `~/.config/v
 
 ```sh
 ROFI_VIVALDI_PROFILE="$HOME/.config/vivaldi/Profile 1" \
-    rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-move-word-forward Control+Right
+    rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
 ```
 
 To start in history instead of bookmarks:
 
 ```sh
-ROFI_VIVALDI_MODE=history rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-move-word-forward Control+Right
+ROFI_VIVALDI_MODE=history rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
 ```
 
 Set `ROFI_VIVALDI_BROWSER` to a single executable name or path if your Vivaldi executable is neither `vivaldi` nor `vivaldi-stable`. The selected profile's parent and basename are passed as `--user-data-dir` and `--profile-directory`.
@@ -78,7 +82,7 @@ Set `ROFI_VIVALDI_BROWSER` to a single executable name or path if your Vivaldi e
 - Reads `History` with SQLite in read-only mode; the `urls` table contains one entry per URL, sorted by most recent visit. Hidden URLs are excluded.
 - No artificial history size limit. Each list uses a contiguous array, allocated on first use and cached until Rofi exits. If a list fails to load, switching away and back retries it. Restart Rofi to read fresh data.
 - Opens the original history database read-only with a short busy timeout. If locked, read-only recovery is required, or a WAL shared-memory operation fails, copies History and any rollback journal or WAL file to a private temporary directory, checks for source changes during copying, and lets SQLite recover the private copy. The temporary files are removed after reading. Up to three snapshot attempts are made; the browser database is never opened for writing. This is a best-effort snapshot, not a transactional backup: uncommitted or not-yet-flushed visits may be absent. Restart Rofi to retry or retrieve newer visits.
-- Searches the title, URL and bookmark nickname (`meta_info.Nickname`) using Rofi's built-in matching on plain text. Each entry stores one search string. Exact nicknames are prioritized before filtering using a reusable pointer array; nicknames are searchable but not displayed; history entries have no nickname. Display uses escaped Pango markup: bold title, smaller URL at 70% opacity below it. Entries without a distinct title show only the URL.
+- Searches the title, URL and bookmark nickname (`meta_info.Nickname`) using Rofi's built-in matching on plain text. Each entry stores one search string. Exact nicknames are prioritized before filtering using a reusable pointer array; nicknames appear in square brackets next to the title, preserving their original capitalization; history entries have no nickname. Display uses escaped Pango markup: bold title, smaller URL at 70% opacity below it. Entries without a distinct title show the URL and, if present, the nickname on one line.
 - Starts in bookmarks unless configured otherwise. The current view and entry count appear in the message bar (your Rofi theme must include the message widget).
 - Uses `g_spawn_async` with an argument vector, not a shell command.
 
@@ -89,3 +93,5 @@ Folder navigation uses Rofi’s `RESET_DIALOG` to reload the list and clear the 
 The folder update was checked with a standalone C harness (compiler warnings as errors and UBSan) for nested and empty folders, parent navigation, trash exclusion, exact nickname priority and markup escaping. The harness uses compatibility declarations, not installed Rofi headers.
 
 The separate folder-view update was checked with a standalone C harness for flat defaults, shortcut transitions, remembered folders, empty folders and nickname ranking. A full Rofi build and live test remain unverified.
+
+The Nicknames view was checked with a standalone C harness (compiler warnings as errors and UBSan) for nested nicknames, blank nickname exclusion, duplicate exact nickname ranking, display markup, view transitions and folder persistence. Native Rofi compilation and live UI testing remain unverified.

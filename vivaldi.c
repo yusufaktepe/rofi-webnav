@@ -13,7 +13,7 @@
 #include <rofi/mode-private.h>
 #include <rofi/helper.h>
 
-enum { BOOKMARKS, HISTORY, NLISTS };
+enum { BOOKMARKS, HISTORY, NLISTS, FOLDERS = NLISTS, NICKNAMES };
 #define ROOT G_MAXUINT
 
 /* Rofi 2.x textbox MARKUP flag; its header is not installed for plugins. */
@@ -37,7 +37,6 @@ typedef struct {
 	GPtrArray *visible; /* Borrows entries from the bookmark array. */
 	Entry **ranked;
 	unsigned int priority, current, folder;
-	gboolean folders;
 	char *profile, *browser, *statefile, *error;
 } Data;
 
@@ -414,14 +413,15 @@ bookmark_view(Data *d)
 	if (!d->visible)
 		d->visible = g_ptr_array_new();
 	g_ptr_array_set_size(d->visible, 0);
-	if (d->folders && d->folder != ROOT)
+	if (d->current == FOLDERS && d->folder != ROOT)
 		g_ptr_array_add(d->visible, &up);
-	/* Flat bookmarks by default; browse direct children in folder view. */
+	/* Folders first; other views contain only URLs. */
 	for (pass = 0; pass < 2; pass++)
 		for (i = 0; i < entries->len; i++) {
 			e = &g_array_index(entries, Entry, i);
 			if ((e->url != NULL) == (pass != 0) &&
-			    (d->folders ? e->parent == d->folder : e->url != NULL))
+			    (d->current == FOLDERS ? e->parent == d->folder : e->url != NULL) &&
+			    (d->current != NICKNAMES || e->nickname))
 				g_ptr_array_add(d->visible, e);
 		}
 	d->ranked = g_renew(Entry *, d->ranked, d->visible->len);
@@ -437,7 +437,7 @@ preprocess_input(Mode *sw, const char *input)
 	unsigned int i, n;
 
 	d->priority = 0;
-	if (d->current != BOOKMARKS || !input || !*input)
+	if (d->current == HISTORY || !input || !*input)
 		return g_strdup(input);
 	query = g_utf8_casefold(input, -1);
 	for (i = 0; i < d->visible->len; i++) {
@@ -460,7 +460,8 @@ preprocess_input(Mode *sw, const char *input)
 static void
 list_load(Data *d)
 {
-	List *list = &d->lists[d->current];
+	unsigned int source = d->current == HISTORY ? HISTORY : BOOKMARKS;
+	List *list = &d->lists[source];
 	char *path;
 
 	if (list->entries && !list->error)
@@ -470,19 +471,19 @@ list_load(Data *d)
 		g_array_set_clear_func(list->entries, entry_free);
 	}
 	g_clear_pointer(&list->error, g_free);
-	path = g_build_filename(d->profile, names[d->current], NULL);
-	list->error = d->current == BOOKMARKS
+	path = g_build_filename(d->profile, names[source], NULL);
+	list->error = source == BOOKMARKS
 	    ? bookmarks_load(list->entries, path) : history_load(list->entries, path);
 	if (list->error) {
 		g_array_set_size(list->entries, 0);
-		if (d->current == BOOKMARKS)
+		if (source == BOOKMARKS)
 			d->folder = ROOT;
-	} else if (d->current == BOOKMARKS) {
+	} else if (source == BOOKMARKS) {
 		folder_restore(d);
 	}
 	g_free(path);
 done:
-	if (d->current == BOOKMARKS)
+	if (source == BOOKMARKS)
 		bookmark_view(d);
 }
 
@@ -544,14 +545,15 @@ static Entry *
 get_entry(const Mode *sw, unsigned int index)
 {
 	Data *d = sw->private_data;
-	GArray *entries = d->lists[d->current].entries;
+	GArray *entries;
 
-	if (d->current == BOOKMARKS) {
+	if (d->current != HISTORY) {
 		if (index >= d->visible->len)
 			return NULL;
 		return d->priority ? d->ranked[index]
 		    : g_ptr_array_index(d->visible, index);
 	}
+	entries = d->lists[HISTORY].entries;
 	if (index >= entries->len)
 		return NULL;
 	return &g_array_index(entries, Entry, index);
@@ -562,7 +564,7 @@ vivaldi_count(const Mode *sw)
 {
 	Data *d = sw->private_data;
 
-	return d->current == BOOKMARKS ? d->visible->len
+	return d->current != HISTORY ? d->visible->len
 	    : d->lists[HISTORY].entries->len;
 }
 
@@ -572,7 +574,7 @@ vivaldi_match(const Mode *sw, rofi_int_matcher **tokens, unsigned int index)
 	Data *d = sw->private_data;
 	Entry *e = get_entry(sw, index);
 
-	return e && (e == &up || (d->current == BOOKMARKS && index < d->priority) ||
+	return e && (e == &up || (d->current != HISTORY && index < d->priority) ||
 	    helper_token_match(tokens, e->text));
 }
 
@@ -629,20 +631,23 @@ static char *
 message(const Mode *sw)
 {
 	Data *d = sw->private_data;
-	List *list = &d->lists[d->current];
+	List *list = &d->lists[d->current == HISTORY ? HISTORY : BOOKMARKS];
 	const char *error = d->error ? d->error : list->error;
 	char *head, *escaped, *out;
-	const char *path = names[d->current];
+	const char *path = d->current == HISTORY ? "History" : "Bookmarks";
 
-	if (d->current == BOOKMARKS && d->folders)
+	if (d->current == NICKNAMES)
+		path = "Nicknames";
+	else if (d->current == FOLDERS)
 		path = d->folder == ROOT ? "Bookmarks"
 		    : strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
 	escaped = g_markup_escape_text(path, -1);
-	head = g_strdup_printf("<b>%s</b> (%u)  |  Alt+f: %s  |  Alt+t: %s",
+	head = g_strdup_printf("<b>%s</b> (%u)  |  Alt+f: %s  |  Alt+t: %s  |  Alt+n: %s",
 	    escaped, vivaldi_count(sw) -
-	    (d->current == BOOKMARKS && d->folders && d->folder != ROOT),
-	    d->current == BOOKMARKS && d->folders ? "Bookmarks" : "Folders",
-	    d->current == BOOKMARKS ? "History" : "Bookmarks");
+	    (d->current == FOLDERS && d->folder != ROOT),
+	    d->current == FOLDERS ? "Bookmarks" : "Folders",
+	    d->current == HISTORY ? "Bookmarks" : "History",
+	    d->current == NICKNAMES ? "Bookmarks" : "Nicknames");
 	g_free(escaped);
 	if (!error)
 		return head;
@@ -689,13 +694,15 @@ vivaldi_result(Mode *sw, int retv, char **input, unsigned int index)
 		switch (retv & MENU_LOWER_MASK) {
 		case 0:
 			d->priority = 0;
-			d->current = d->current == BOOKMARKS ? HISTORY : BOOKMARKS;
-			d->folders = FALSE;
+			d->current = d->current == HISTORY ? BOOKMARKS : HISTORY;
 			list_load(d);
 			return RELOAD_DIALOG;
 		case 1:
-			d->folders = d->current == HISTORY || !d->folders;
-			d->current = BOOKMARKS;
+			d->current = d->current == FOLDERS ? BOOKMARKS : FOLDERS;
+			list_load(d);
+			return RESET_DIALOG;
+		case 2:
+			d->current = d->current == NICKNAMES ? BOOKMARKS : NICKNAMES;
 			list_load(d);
 			return RESET_DIALOG;
 		}
