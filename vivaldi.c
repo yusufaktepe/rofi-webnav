@@ -491,7 +491,7 @@ static int
 vivaldi_init(Mode *sw)
 {
 	Data *d;
-	const char *profile, *browser;
+	const char *profile, *browser, *mode;
 	char *hash;
 
 	if (sw->private_data)
@@ -512,8 +512,15 @@ vivaldi_init(Mode *sw)
 		d->browser = g_find_program_in_path("vivaldi-stable");
 	if (!d->browser)
 		d->browser = g_strdup("vivaldi");
-	if (g_strcmp0(g_getenv("ROFI_VIVALDI_MODE"), "history") == 0)
+	mode = g_getenv("ROFI_VIVALDI_MODE");
+	if (g_strcmp0(mode, "history") == 0)
 		d->current = HISTORY;
+	else if (g_strcmp0(mode, "nicknames") == 0)
+		d->current = NICKNAMES;
+	else if (g_strcmp0(mode, "folders") == 0)
+		d->current = FOLDERS;
+	else
+		d->current = BOOKMARKS;
 	sw->private_data = d;
 	list_load(d);
 	return TRUE;
@@ -596,7 +603,7 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 	title = g_markup_escape_text(e->text, sep ? (size_t)(sep - e->text) : e->displaylen);
 	if (e->nickname) {
 		nick = g_markup_escape_text(e->text + e->displaylen + 1, -1);
-		head = g_strdup_printf("<b>%s</b> <span size=\"small\" alpha=\"70%%\">[%s]</span>",
+		head = g_strdup_printf("<b>%s</b>  <span size=\"small\" alpha=\"70%%\">[%s]</span>",
 		    title, nick);
 		g_free(nick);
 	} else if (sep) {

@@ -50,7 +50,7 @@ Example i3 binding:
 bindsym $mod+b exec --no-startup-id rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
 ```
 
-The default bookmark view is a flat list of bookmarks under the main Bookmarks root, including those inside nested folders. No folder rows appear until `Alt+f` is pressed. The separate folder browser starts inside the main Bookmarks root (`roots.bookmark_bar`), showing its direct children with folders first; enter a folder to show its direct children. The `..` row returns to its parent and stays visible during searches. Navigation clears the search. The current folder is remembered across Rofi launches. The flat bookmark list remains the default; press `Alt+f` to restore the last visited folder. The folder is saved when entering it or returning to its parent. If it was deleted, moved outside the main Bookmarks root, or saved in an excluded root by an older version, the folder browser opens in Bookmarks. Renaming or moving an existing folder preserves its identity. `Alt+t` from history always returns to the flat bookmark list. Other bookmarks, Mobile bookmarks and Trash are excluded from all bookmark views. The main Bookmarks container is not itself a selectable row.
+The default bookmark view is a flat list of bookmarks under the main Bookmarks root, including those inside nested folders. No folder rows appear in the flat bookmark view. Press `Alt+f` or start with `ROFI_VIVALDI_MODE=folders` to browse folders. The separate folder browser starts inside the main Bookmarks root (`roots.bookmark_bar`), showing its direct children with folders first; enter a folder to show its direct children. The `..` row returns to its parent and stays visible during searches. Navigation clears the search. The current folder is remembered across Rofi launches. The flat bookmark list remains the default; press `Alt+f` or start directly in folders mode to restore the last visited folder. The folder is saved when entering it or returning to its parent. If it was deleted, moved outside the main Bookmarks root, or saved in an excluded root by an older version, the folder browser opens in Bookmarks. Renaming or moving an existing folder preserves its identity. `Alt+t` from history always returns to the flat bookmark list. Other bookmarks, Mobile bookmarks and Trash are excluded from all bookmark views. The main Bookmarks container is not itself a selectable row.
 
 The Nicknames view includes only bookmarks with nonempty nicknames, including bookmarks in nested folders under the main Bookmarks root. It reuses the existing bookmark cache, preserves bookmark order and exact nickname priority, and does not change the remembered folder. The flat list still includes all bookmarks.
 
@@ -67,10 +67,13 @@ ROFI_VIVALDI_PROFILE="$HOME/.config/vivaldi/Profile 1" \
     rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
 ```
 
-To start in history instead of bookmarks:
+Set `ROFI_VIVALDI_MODE` to `bookmarks`, `history`, `nicknames`, or `folders` to select the initial view. Folders mode restores the last visited folder, falling back to the main Bookmarks root if necessary. If unset, empty or unrecognized, the flat bookmark view is used. All keybindings remain available regardless of the initial view.
 
 ```sh
+ROFI_VIVALDI_MODE=bookmarks rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
 ROFI_VIVALDI_MODE=history rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
+ROFI_VIVALDI_MODE=nicknames rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
+ROFI_VIVALDI_MODE=folders rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
 ```
 
 Set `ROFI_VIVALDI_BROWSER` to a single executable name or path if your Vivaldi executable is neither `vivaldi` nor `vivaldi-stable`. The selected profile's parent and basename are passed as `--user-data-dir` and `--profile-directory`.
