@@ -38,6 +38,7 @@ typedef struct {
 	Entry **ranked;
 	unsigned int priority, current, folder;
 	guint restore_source;
+	gboolean remember_row;
 	char *profile, *browser, *statefile, *error;
 } Data;
 
@@ -473,6 +474,8 @@ row_id(const Entry *e)
 static const char *
 selection_key(Data *d)
 {
+	if (!d->remember_row)
+		return NULL;
 	switch (d->current) {
 	case BOOKMARKS:
 		return "bookmarks";
@@ -560,7 +563,7 @@ restore_idle(gpointer ptr)
 	d->restore_source = 0;
 	if (!state || view.mode(state) != sw)
 		return G_SOURCE_REMOVE;
-	if (d->current == HISTORY) {
+	if (d->current == HISTORY || !d->remember_row) {
 		/* No saved selection: Rofi maps this sentinel to the first visible row. */
 		view.select(state, G_MAXUINT);
 		view.redraw();
@@ -683,13 +686,16 @@ static int
 vivaldi_init(Mode *sw)
 {
 	Data *d;
-	const char *profile, *browser, *mode;
+	const char *profile, *browser, *mode, *remember;
 	char *hash;
 
 	if (sw->private_data)
 		return TRUE;
 	d = g_new0(Data, 1);
 	d->folder = ROOT;
+	remember = g_getenv("ROFI_VIVALDI_REMEMBER_ROW");
+	d->remember_row = g_strcmp0(remember, "0") &&
+	    g_strcmp0(remember, "false");
 	profile = g_getenv("ROFI_VIVALDI_PROFILE");
 	d->profile = profile && *profile ? g_canonicalize_filename(profile, NULL)
 	    : g_build_filename(g_get_user_config_dir(), "vivaldi", "Default", NULL);
