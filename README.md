@@ -16,7 +16,7 @@ Rebuild after a Rofi plugin ABI change (`make clean && make`).
 ## Usage
 
 ```sh
-rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 'Alt+t' -kb-custom-2 'Alt+f' -kb-custom-3 'Alt+n' -kb-move-word-forward 'Control+Right'
+rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 'Alt+t' -kb-custom-2 'Alt+f' -kb-custom-3 'Alt+n' -kb-move-word-forward 'Control+Right' -kb-cancel MouseSecondary -kb-custom-4 'Escape,Control+g,Control+bracketleft'
 ```
 
 Use `-eh 2` to reserve two text lines per row. For additional spacing without changing your main theme, append `-theme-str 'element { padding: 6px 10px; } listview { spacing: 3px; }'`.
@@ -27,7 +27,7 @@ To try without installing, add `-plugin-path "$PWD"` while in the source directo
 - `Alt+f`: open the folder browser from bookmarks, history or nicknames, or return to flat bookmarks from folders. Clears the search.
 - `Alt+n`: open the global nickname-only list from any other view, or return to flat bookmarks. Clears the search.
 - `Enter`: open a URL, enter a folder, or select `..` to return to its parent.
-- `Esc`: close Rofi.
+- `Esc` (also `Ctrl+g` or `Ctrl+[`): save the highlighted row in folder view and close Rofi. Requires the cancel-binding options shown above.
 
 You can also add these options to your existing `configuration` block in `~/.config/rofi/config.rasi`:
 
@@ -39,18 +39,20 @@ configuration {
     kb-custom-2: "Alt+f";
     kb-custom-3: "Alt+n";
     kb-move-word-forward: "Control+Right";
+    kb-cancel: "MouseSecondary";
+    kb-custom-4: "Escape,Control+g,Control+bracketleft";
 }
 ```
 
-These settings (including row height) are global to Rofi; use the command-line flags instead if other modes use these shortcuts. Rofi normally uses `Alt+f` to move forward a word; `kb-move-word-forward` is set to `Control+Right` to avoid that conflict. Remove any other conflicting binding if Rofi reports one.
+These settings (including row height) are global to Rofi; use the command-line flags instead if other modes use these shortcuts. Rofi normally uses `Alt+f` to move forward a word; `kb-move-word-forward` is set to `Control+Right` to avoid that conflict. Remove any other conflicting binding if Rofi reports one. The cancel remapping is specific to this plugin: prefer passing `-kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft` on the launch command, rather than changing the global cancel bindings if you use other Rofi modes.
 
 Example i3 binding:
 
 ```i3
-bindsym $mod+b exec --no-startup-id rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
+bindsym $mod+b exec --no-startup-id rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
 
-The default bookmark view is a flat list of bookmarks under the main Bookmarks root, including those inside nested folders. No folder rows appear in the flat bookmark view. Press `Alt+f` or start with `ROFI_VIVALDI_MODE=folders` to browse folders. The separate folder browser starts inside the main Bookmarks root (`roots.bookmark_bar`), showing its direct children with folders first; enter a folder to show its direct children. The `..` row returns to its parent and stays visible during searches. Navigation clears the search. The current folder is remembered across Rofi launches. The flat bookmark list remains the default; press `Alt+f` or start directly in folders mode to restore the last visited folder. The folder is saved when entering it or returning to its parent. If it was deleted, moved outside the main Bookmarks root, or saved in an excluded root by an older version, the folder browser opens in Bookmarks. Renaming or moving an existing folder preserves its identity. `Alt+t` from history always returns to the flat bookmark list. Other bookmarks, Mobile bookmarks and Trash are excluded from all bookmark views. The main Bookmarks container is not itself a selectable row.
+The default bookmark view is a flat list of bookmarks under the main Bookmarks root, including those inside nested folders. No folder rows appear in the flat bookmark view. Press `Alt+f` or start with `ROFI_VIVALDI_MODE=folders` to browse folders. The separate folder browser starts inside the main Bookmarks root (`roots.bookmark_bar`), showing its direct children with folders first; enter a folder to show its direct children. The `..` row returns to its parent and stays visible during searches. Navigation clears the search. The current folder is remembered across Rofi launches. The flat bookmark list remains the default; press `Alt+f` or start directly in folders mode to restore the last visited folder. The folder is saved when entering it or returning to its parent. If it was deleted, moved outside the main Bookmarks root, or saved in an excluded root by an older version, the folder browser opens in Bookmarks. Renaming or moving an existing folder preserves its identity. The highlighted row is remembered separately for every folder, including the main Bookmarks root. Returning via `..` highlights the folder you just left; revisiting that folder restores its previous row. Switching views, opening a bookmark, entering a folder and closing with the configured Escape binding save the selection. A missing or deleted entry falls back to the first row. Flat Bookmarks and Nicknames each remember their own selected row independently of each other and of the per-folder selections. All three bookmark-based views persist their selections across sessions. History always starts at the first visible result (most recent when unfiltered), including when switching from another view; its search text is preserved when using Alt+t. History does not read or write the state file. `Alt+t` from history always returns to the flat bookmark list. Other bookmarks, Mobile bookmarks and Trash are excluded from all bookmark views. The main Bookmarks container is not itself a selectable row.
 
 The Nicknames view includes only bookmarks with nonempty nicknames, including bookmarks in nested folders under the main Bookmarks root. It reuses the existing bookmark cache, preserves bookmark order and exact nickname priority, and does not change the remembered folder. The flat list still includes all bookmarks.
 
@@ -64,16 +66,16 @@ The default profile is `$XDG_CONFIG_HOME/vivaldi/Default` (normally `~/.config/v
 
 ```sh
 ROFI_VIVALDI_PROFILE="$HOME/.config/vivaldi/Profile 1" \
-    rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
+    rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
 
 Set `ROFI_VIVALDI_MODE` to `bookmarks`, `history`, `nicknames`, or `folders` to select the initial view. Folders mode restores the last visited folder, falling back to the main Bookmarks root if necessary. If unset, empty or unrecognized, the flat bookmark view is used. All keybindings remain available regardless of the initial view.
 
 ```sh
-ROFI_VIVALDI_MODE=bookmarks rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
-ROFI_VIVALDI_MODE=history rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
-ROFI_VIVALDI_MODE=nicknames rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
-ROFI_VIVALDI_MODE=folders rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right
+ROFI_VIVALDI_MODE=bookmarks rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
+ROFI_VIVALDI_MODE=history rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
+ROFI_VIVALDI_MODE=nicknames rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
+ROFI_VIVALDI_MODE=folders rofi -modes vivaldi -show vivaldi -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
 
 Set `ROFI_VIVALDI_BROWSER` to a single executable name or path if your Vivaldi executable is neither `vivaldi` nor `vivaldi-stable`. The selected profile's parent and basename are passed as `--user-data-dir` and `--profile-directory`.
@@ -91,10 +93,22 @@ Set `ROFI_VIVALDI_BROWSER` to a single executable name or path if your Vivaldi e
 
 The source targets Rofi's 2.1.x native mode API. Before the folder-navigation update, a standalone C harness using the installed GLib/GIO, json-c and SQLite runtime libraries tested bookmark parsing, duplicate exact nickname matches, markup escaping, URL completion, cache switching and history reads with unlocked, exclusively locked rollback-journal and exclusively locked WAL databases. The harness used compatibility declarations and a stub Rofi matcher; a full plugin build and live Rofi/Vivaldi test remain unverified.
 
-Folder navigation uses Rofi’s `RESET_DIALOG` to reload the list and clear the query. The last visited folder is saved by its Vivaldi GUID (or bookmark ID if no GUID is present) in `$XDG_STATE_HOME/rofi-vivaldi/` (normally `~/.local/state/rofi-vivaldi/`). Each profile has a separate state file named after the SHA-256 hash of its absolute profile path. State is written atomically on navigation, with mode 0600 for new files. The state file contains only the folder identifier (empty for the main Bookmarks root). No state is written when simply switching views or exiting. Delete the profile state file to reset the folder browser. GLib 2.72 or newer is required.
+Folder navigation uses Rofi’s `RESET_DIALOG` to reload the list and clear the query. The last visited folder is saved by its Vivaldi GUID (or bookmark ID if no GUID is present) in `$XDG_STATE_HOME/rofi-vivaldi/` (normally `~/.local/state/rofi-vivaldi/`). Each profile has a separate state file named after the SHA-256 hash of its absolute profile path. State is written atomically on navigation, with mode 0600 for new files. The single state file uses GLib's key-file (INI) format: `[folder]` contains `current`, and `[selection]` contains the independent `bookmarks` and `nicknames` keys plus one key per folder (including `root`). Values are bookmark identifiers, with `up` representing the parent row and `root` representing the main Bookmarks folder. Updates are atomic and skipped when the value has not changed. Bookmark GUIDs are preferred, with bookmark IDs as a fallback. Entries without either identifier cannot be remembered. History does not read or write this state. There is no migration from the previous two-file format; remove the old state file and its `.rows` companion before starting the new version. Delete the single new state file to reset all saved selections and folder location. GLib 2.72 or newer is required.
 
 The folder update was checked with a standalone C harness (compiler warnings as errors and UBSan) for nested and empty folders, parent navigation, trash exclusion, exact nickname priority and markup escaping. The harness uses compatibility declarations, not installed Rofi headers.
 
 The separate folder-view update was checked with a standalone C harness for flat defaults, shortcut transitions, remembered folders, empty folders and nickname ranking. A full Rofi build and live test remain unverified.
 
 The Nicknames view was checked with a standalone C harness (compiler warnings as errors and UBSan) for nested nicknames, blank nickname exclusion, duplicate exact nickname ranking, display markup, view transitions and folder persistence. Native Rofi compilation and live UI testing remain unverified.
+
+## Selection compatibility
+
+The plugin resolves Rofi 2.1.x's internal view functions at runtime with GModule and schedules a one-shot main-loop idle callback after view creation or a view reload. This restores selection against the rebuilt list without depending on Rofi's private structure layout. If the view functions are not exported, the plugin logs a warning and continues with normal folder navigation, but cannot restore the highlighted row. A nonempty search takes precedence over restoring a saved bookmark-based row, including when Alt+t preserves the search. In History, the same view helpers reset the selection to the first visible result, without reading a saved row. If those helpers are unavailable, History uses Rofi’s normal selection behavior.
+
+Rofi's normal cancel action does not update the returned selected row. Binding Escape (and the equivalent keyboard cancel shortcuts) to `kb-custom-4` lets the plugin save the actual highlighted row before exiting. Native right-click cancel, focus-loss cancellation and forced termination do not capture a new row. Without the remapping, normal Escape still closes Rofi but does not save the most recently highlighted row. Other selection persistence events still work.
+
+The selection update was tested with a standalone C harness using real GLib/GIO/GModule, json-c and SQLite libraries and simulated Rofi view functions. Tests covered independent folder selections, restart persistence, reordered and deleted bookmarks, parent selection, nickname ranking, view switching and the custom Escape action. The harness compiled with `-Wall -Wextra -Werror` and UBSan. Real Rofi headers and runtime are unavailable in the test environment, so native compilation and actual UI/scroll restoration remain unverified.
+
+The all-bookmark-view selection update was checked with the standalone C harness: independent Bookmarks, Nicknames and per-folder rows; restoration across separate processes; reordered and deleted entries; parent navigation; History resets and unchanged selection state when leaving History; and nonempty search precedence. Tests passed with compiler warnings as errors and UBSan. Native Rofi compilation and live restoration remain unverified.
+
+The single-state-file update was tested with the same standalone harness, checking that folder and row updates preserve each other, all selections survive separate processes and bookmark reordering, deleted selections fall back safely, History leaves the file unchanged, and exactly one state file is created with mode 0600. Native Rofi compilation and live UI testing remain unverified.

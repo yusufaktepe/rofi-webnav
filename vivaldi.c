@@ -22,7 +22,7 @@ enum { ROW_MARKUP = 1 << 3 };
 typedef struct {
 	char *url;
 	char *text;
-	char *nickname, *folderid;
+	char *nickname, *id;
 	unsigned int parent;
 	size_t displaylen; /* Length of title and URL, before nickname. */
 } Entry;
@@ -37,6 +37,7 @@ typedef struct {
 	GPtrArray *visible; /* Borrows entries from the bookmark array. */
 	Entry **ranked;
 	unsigned int priority, current, folder;
+	guint restore_source;
 	char *profile, *browser, *statefile, *error;
 } Data;
 
@@ -52,7 +53,7 @@ entry_free(gpointer ptr)
 	g_free(e->url);
 	g_free(e->text);
 	g_free(e->nickname);
-	g_free(e->folderid);
+	g_free(e->id);
 }
 
 static char *
@@ -63,7 +64,7 @@ clean_text(const char *text)
 	return g_strstrip(g_strdelimit(s, "\r\n\t", ' '));
 }
 
-static void
+static Entry *
 entry_add(GArray *entries, const char *title, const char *url,
     const char *nickname, unsigned int parent)
 {
@@ -71,7 +72,7 @@ entry_add(GArray *entries, const char *title, const char *url,
 	char *name, *link, *nick, *text;
 
 	if (!url || !g_uri_peek_scheme(url))
-		return;
+		return NULL;
 	name = clean_text(title);
 	link = clean_text(url);
 	e.parent = parent;
@@ -92,6 +93,7 @@ entry_add(GArray *entries, const char *title, const char *url,
 	g_free(name);
 	g_free(link);
 	g_array_append_val(entries, e);
+	return &g_array_index(entries, Entry, entries->len - 1);
 }
 
 static const char *
@@ -105,13 +107,24 @@ json_string(struct json_object *obj, const char *key)
 	return NULL;
 }
 
+static char *
+bookmark_id(struct json_object *obj)
+{
+	const char *id = json_string(obj, "guid");
+
+	if (id && *id)
+		return g_strconcat("guid:", id, NULL);
+	id = json_string(obj, "id");
+	return id && *id ? g_strconcat("id:", id, NULL) : NULL;
+}
+
 static void
 bookmark_walk(GArray *entries, struct json_object *obj,
     unsigned int parent, const char *path)
 {
 	struct json_object *children, *meta;
-	const char *type, *id, *nickname = NULL;
-	Entry e = { 0 };
+	const char *type, *nickname = NULL;
+	Entry e = { 0 }, *entry;
 	char *name, *folderpath;
 	unsigned int index;
 	size_t i;
@@ -123,8 +136,10 @@ bookmark_walk(GArray *entries, struct json_object *obj,
 		if (json_object_object_get_ex(obj, "meta_info", &meta) &&
 		    json_object_is_type(meta, json_type_object))
 			nickname = json_string(meta, "Nickname");
-		entry_add(entries, json_string(obj, "name"), json_string(obj, "url"),
-		    nickname, parent);
+		entry = entry_add(entries, json_string(obj, "name"),
+		    json_string(obj, "url"), nickname, parent);
+		if (entry)
+			entry->id = bookmark_id(obj);
 		return;
 	}
 	if (g_strcmp0(type, "folder") != 0)
@@ -137,11 +152,7 @@ bookmark_walk(GArray *entries, struct json_object *obj,
 	folderpath = *path ? g_strconcat(path, " / ", name, NULL) : g_strdup(name);
 	e.parent = parent;
 	e.text = g_strdup_printf("%s\n%s", name, folderpath);
-	id = json_string(obj, "guid");
-	if (id && *id)
-		e.folderid = g_strconcat("guid:", id, NULL);
-	else if ((id = json_string(obj, "id")) && *id)
-		e.folderid = g_strconcat("id:", id, NULL);
+	e.id = bookmark_id(obj);
 	e.displaylen = strlen(e.text);
 	index = entries->len;
 	g_array_append_val(entries, e);
@@ -354,20 +365,42 @@ history_load(GArray *entries, const char *path)
 	return error;
 }
 
+static GKeyFile *
+state_load(Data *d)
+{
+	GKeyFile *file = g_key_file_new();
+
+	if (!g_key_file_load_from_file(file, d->statefile, G_KEY_FILE_NONE, NULL)) {
+		g_key_file_unref(file);
+		file = g_key_file_new();
+	}
+	return file;
+}
+
+static char *
+state_get(Data *d, const char *group, const char *key)
+{
+	GKeyFile *file = state_load(d);
+	char *id = g_key_file_get_string(file, group, key, NULL);
+
+	g_key_file_unref(file);
+	return id;
+}
+
 static void
 folder_restore(Data *d)
 {
 	GArray *entries = d->lists[BOOKMARKS].entries;
-	char *id;
+	char *id = state_get(d, "folder", "current");
 	unsigned int i;
 
 	d->folder = ROOT;
-	if (!g_file_get_contents(d->statefile, &id, NULL, NULL))
+	if (!id)
 		return;
 	for (i = 0; i < entries->len; i++) {
 		Entry *e = &g_array_index(entries, Entry, i);
 
-		if (e->folderid && !strcmp(e->folderid, id)) {
+		if (!e->url && e->id && !strcmp(e->id, id)) {
 			d->folder = i;
 			break;
 		}
@@ -375,30 +408,189 @@ folder_restore(Data *d)
 	g_free(id);
 }
 
-static void
-folder_save(Data *d)
+static const char *
+folder_id(Data *d)
 {
-	const char *id = "";
-	char *dir;
+	return d->folder == ROOT ? "root" :
+	    g_array_index(d->lists[BOOKMARKS].entries, Entry, d->folder).id;
+}
+
+static void
+state_write(Data *d, const char *text)
+{
+	char *dir = g_path_get_dirname(d->statefile);
 	GError *err = NULL;
 
-	if (d->folder != ROOT) {
-		id = g_array_index(d->lists[BOOKMARKS].entries, Entry,
-		    d->folder).folderid;
-		if (!id) {
-			d->error = g_strdup("Folder has no persistent identifier");
-			return;
-		}
-	}
-	dir = g_path_get_dirname(d->statefile);
-	if (g_mkdir_with_parents(dir, 0700) < 0)
-		d->error = g_strdup_printf("Cannot save folder: %s", g_strerror(errno));
-	else if (!g_file_set_contents_full(d->statefile, id, -1,
+	if (g_mkdir_with_parents(dir, 0700) < 0) {
+		g_clear_pointer(&d->error, g_free);
+		d->error = g_strdup_printf("Cannot save state: %s", g_strerror(errno));
+	} else if (!g_file_set_contents_full(d->statefile, text, -1,
 	    G_FILE_SET_CONTENTS_CONSISTENT, 0600, &err)) {
-		d->error = g_strdup_printf("Cannot save folder: %s", err->message);
+		g_clear_pointer(&d->error, g_free);
+		d->error = g_strdup_printf("Cannot save state: %s", err->message);
 		g_error_free(err);
 	}
 	g_free(dir);
+}
+
+/* Read/modify/write only on navigation or exit, not on every cursor move. */
+static void
+state_set(Data *d, const char *group, const char *key, const char *id)
+{
+	GKeyFile *file = state_load(d);
+	char *old, *text;
+
+	old = g_key_file_get_string(file, group, key, NULL);
+	if (g_strcmp0(old, id)) {
+		g_key_file_set_string(file, group, key, id);
+		text = g_key_file_to_data(file, NULL, NULL);
+		state_write(d, text);
+		g_free(text);
+	}
+	g_free(old);
+	g_key_file_unref(file);
+}
+
+static void
+folder_save(Data *d)
+{
+	const char *id = folder_id(d);
+
+	if (id)
+		state_set(d, "folder", "current", id);
+	else {
+		g_clear_pointer(&d->error, g_free);
+		d->error = g_strdup("Folder has no persistent identifier");
+	}
+}
+
+static const char *
+row_id(const Entry *e)
+{
+	return e == &up ? "up" : e->id;
+}
+
+static const char *
+selection_key(Data *d)
+{
+	switch (d->current) {
+	case BOOKMARKS:
+		return "bookmarks";
+	case NICKNAMES:
+		return "nicknames";
+	case FOLDERS:
+		return folder_id(d);
+	default:
+		return NULL;
+	}
+}
+
+static void
+selection_save(Data *d, const Entry *e)
+{
+	const char *key, *id;
+
+	if (e && (key = selection_key(d)) && (id = row_id(e)))
+		state_set(d, "selection", key, id);
+}
+
+static unsigned int
+selection_restore(Data *d)
+{
+	const char *key;
+	char *id;
+	unsigned int i, row = 0;
+
+	if (!(key = selection_key(d)))
+		return 0;
+	id = state_get(d, "selection", key);
+	if (id)
+		for (i = 0; i < d->visible->len; i++) {
+			Entry *e = d->priority ? d->ranked[i]
+			    : g_ptr_array_index(d->visible, i);
+
+			if (!g_strcmp0(id, row_id(e))) {
+				row = i;
+				break;
+			}
+		}
+	g_free(id);
+	return row;
+}
+
+/* These Rofi 2.1.x view helpers are not part of the installed mode API.
+ * Resolve them at runtime: an incompatible build must not prevent loading. */
+typedef struct RofiViewState RofiViewState;
+static struct {
+	RofiViewState *(*active)(void);
+	Mode *(*mode)(RofiViewState *);
+	const char *(*input)(const RofiViewState *);
+	void (*select)(RofiViewState *, unsigned int);
+	void (*redraw)(void);
+	gboolean available;
+} view;
+
+static void
+view_helpers_init(void)
+{
+	GModule *module = g_module_open(NULL, G_MODULE_BIND_LAZY);
+
+	view.available = FALSE;
+	if (module) {
+		view.available =
+		    g_module_symbol(module, "rofi_view_get_active", (gpointer *)&view.active) &&
+		    g_module_symbol(module, "rofi_view_get_mode", (gpointer *)&view.mode) &&
+		    g_module_symbol(module, "rofi_view_get_user_input", (gpointer *)&view.input) &&
+		    g_module_symbol(module, "rofi_view_set_selected_line", (gpointer *)&view.select) &&
+		    g_module_symbol(module, "rofi_view_queue_redraw", (gpointer *)&view.redraw);
+		g_module_close(module);
+	}
+	if (!view.available)
+		g_warning("rofi-vivaldi: selection restoration unavailable in this Rofi build");
+}
+
+static gboolean
+restore_idle(gpointer ptr)
+{
+	Mode *sw = ptr;
+	Data *d = sw->private_data;
+	RofiViewState *state = view.active();
+	const char *input;
+
+	d->restore_source = 0;
+	if (!state || view.mode(state) != sw)
+		return G_SOURCE_REMOVE;
+	if (d->current == HISTORY) {
+		/* No saved selection: Rofi maps this sentinel to the first visible row. */
+		view.select(state, G_MAXUINT);
+		view.redraw();
+	} else if (d->visible && d->visible->len) {
+		input = view.input(state);
+		if (!input || !*input) {
+			view.select(state, selection_restore(d));
+			view.redraw();
+		}
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static void
+restore_cancel(Data *d)
+{
+	if (d->restore_source) {
+		g_source_remove(d->restore_source);
+		d->restore_source = 0;
+	}
+}
+
+static void
+restore_later(Mode *sw)
+{
+	Data *d = sw->private_data;
+
+	restore_cancel(d);
+	if (view.available)
+		d->restore_source = g_idle_add_full(G_PRIORITY_HIGH_IDLE, restore_idle, sw, NULL);
 }
 
 /* Build a fixed-size view before Rofi reloads its rows. */
@@ -522,7 +714,9 @@ vivaldi_init(Mode *sw)
 	else
 		d->current = BOOKMARKS;
 	sw->private_data = d;
+	view_helpers_init();
 	list_load(d);
+	restore_later(sw);
 	return TRUE;
 }
 
@@ -534,6 +728,7 @@ vivaldi_destroy(Mode *sw)
 
 	if (!d)
 		return;
+	restore_cancel(d);
 	g_free(d->ranked);
 	g_clear_pointer(&d->visible, g_ptr_array_unref);
 	for (i = 0; i < NLISTS; i++) {
@@ -696,22 +891,30 @@ vivaldi_result(Mode *sw, int retv, char **input, unsigned int index)
 	Entry *e;
 
 	(void)input;
+	restore_cancel(d);
 	g_clear_pointer(&d->error, g_free);
 	if (retv & MENU_CUSTOM_COMMAND) {
+		if (d->current != HISTORY && (retv & MENU_LOWER_MASK) <= 3)
+			selection_save(d, get_entry(sw, index));
 		switch (retv & MENU_LOWER_MASK) {
 		case 0:
 			d->priority = 0;
 			d->current = d->current == HISTORY ? BOOKMARKS : HISTORY;
 			list_load(d);
+			restore_later(sw);
 			return RELOAD_DIALOG;
 		case 1:
 			d->current = d->current == FOLDERS ? BOOKMARKS : FOLDERS;
 			list_load(d);
+			restore_later(sw);
 			return RESET_DIALOG;
 		case 2:
 			d->current = d->current == NICKNAMES ? BOOKMARKS : NICKNAMES;
 			list_load(d);
+			restore_later(sw);
 			return RESET_DIALOG;
+		case 3: /* Escape, with the actual highlighted row. */
+			return MODE_EXIT;
 		}
 		return RELOAD_DIALOG;
 	}
@@ -725,14 +928,22 @@ vivaldi_result(Mode *sw, int retv, char **input, unsigned int index)
 		e = get_entry(sw, index);
 		if (!e)
 			return RELOAD_DIALOG;
+		if (d->current != HISTORY && e != &up)
+			selection_save(d, e);
 		if (!e->url) {
 			GArray *entries = d->lists[BOOKMARKS].entries;
 
-			d->folder = e == &up
-			    ? g_array_index(entries, Entry, d->folder).parent
-			    : (unsigned int)(e - (Entry *)entries->data);
+			if (e == &up) {
+				Entry *child = &g_array_index(entries, Entry, d->folder);
+
+				d->folder = child->parent;
+				selection_save(d, child);
+			} else {
+				d->folder = (unsigned int)(e - (Entry *)entries->data);
+			}
 			folder_save(d);
 			bookmark_view(d);
+			restore_later(sw);
 			return RESET_DIALOG;
 		}
 		return open_url(d, e->url) ? MODE_EXIT : RELOAD_DIALOG;
