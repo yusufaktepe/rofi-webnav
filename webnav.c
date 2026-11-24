@@ -14,6 +14,22 @@
 #include <rofi/helper.h>
 
 enum { BOOKMARKS, HISTORY, NLISTS, FOLDERS = NLISTS, NICKNAMES };
+enum { VIVALDI, CHROMIUM, FIREFOX };
+
+typedef struct {
+	const char *name, *dir, *exec, *alternate;
+	int kind;
+} Browser;
+
+static const Browser browsers[] = {
+	{ "vivaldi", "vivaldi/Default", "vivaldi", "vivaldi-stable", VIVALDI },
+	{ "chromium", "chromium/Default", "chromium", "chromium-browser", CHROMIUM },
+	{ "chrome", "google-chrome/Default", "google-chrome-stable", "google-chrome", CHROMIUM },
+	{ "brave", "BraveSoftware/Brave-Browser/Default", "brave-browser", "brave", CHROMIUM },
+	{ "edge", "microsoft-edge/Default", "microsoft-edge-stable", "microsoft-edge", CHROMIUM },
+	{ "opera", "opera", "opera", "opera-stable", CHROMIUM },
+	{ "firefox", NULL, "firefox", NULL, FIREFOX },
+};
 #define ROOT G_MAXUINT
 
 /* Rofi 2.x textbox MARKUP flag; its header is not installed for plugins. */
@@ -39,12 +55,17 @@ typedef struct {
 	unsigned int priority, current, folder;
 	guint restore_source;
 	gboolean remember_row;
-	char *profile, *browser, *statefile, *error;
+	const Browser *browser;
+	char *profile, *exec, *statefile, *profile_error, *error;
 } Data;
 
 static Entry up = { .text = "..", .displaylen = 2, .parent = ROOT };
 
-static const char *const names[NLISTS] = { "Bookmarks", "History" };
+static gboolean
+has_nicknames(const Data *d)
+{
+	return d->browser->kind != CHROMIUM;
+}
 
 static void
 entry_free(gpointer ptr)
@@ -119,14 +140,53 @@ bookmark_id(struct json_object *obj)
 	return id && *id ? g_strconcat("id:", id, NULL) : NULL;
 }
 
+static unsigned int
+folder_add(GArray *entries, const char *title, const char *path,
+    unsigned int parent, char *id)
+{
+	Entry e = { 0 };
+	char *name = clean_text(title);
+	unsigned int index = entries->len;
+
+	if (!*name) {
+		g_free(name);
+		name = g_strdup("Untitled folder");
+	}
+	e.parent = parent;
+	e.text = g_strdup_printf("%s\n%s / %s", name, path, name);
+	e.id = id;
+	e.displaylen = strlen(e.text);
+	g_array_append_val(entries, e);
+	g_free(name);
+	return index;
+}
+
+static const char *
+folder_path(GArray *entries, unsigned int parent)
+{
+	return parent == ROOT ? "Bookmarks" :
+	    strchr(g_array_index(entries, Entry, parent).text, '\n') + 1;
+}
+
+static char *
+chromium_id(struct json_object *obj, gboolean account)
+{
+	char *id = bookmark_id(obj), *prefixed;
+
+	if (!id || !account)
+		return id;
+	prefixed = g_strconcat("account:", id, NULL);
+	g_free(id);
+	return prefixed;
+}
+
 static void
 bookmark_walk(GArray *entries, struct json_object *obj,
-    unsigned int parent, const char *path)
+    unsigned int parent, gboolean nicknames, gboolean account)
 {
 	struct json_object *children, *meta;
 	const char *type, *nickname = NULL;
-	Entry e = { 0 }, *entry;
-	char *name, *folderpath;
+	Entry *entry;
 	unsigned int index;
 	size_t i;
 
@@ -134,40 +194,29 @@ bookmark_walk(GArray *entries, struct json_object *obj,
 		return;
 	type = json_string(obj, "type");
 	if (g_strcmp0(type, "url") == 0) {
-		if (json_object_object_get_ex(obj, "meta_info", &meta) &&
+		if (nicknames && json_object_object_get_ex(obj, "meta_info", &meta) &&
 		    json_object_is_type(meta, json_type_object))
 			nickname = json_string(meta, "Nickname");
 		entry = entry_add(entries, json_string(obj, "name"),
 		    json_string(obj, "url"), nickname, parent);
 		if (entry)
-			entry->id = bookmark_id(obj);
+			entry->id = chromium_id(obj, account);
 		return;
 	}
 	if (g_strcmp0(type, "folder") != 0)
 		return;
-	name = clean_text(json_string(obj, "name"));
-	if (!*name) {
-		g_free(name);
-		name = g_strdup("Untitled folder");
-	}
-	folderpath = *path ? g_strconcat(path, " / ", name, NULL) : g_strdup(name);
-	e.parent = parent;
-	e.text = g_strdup_printf("%s\n%s", name, folderpath);
-	e.id = bookmark_id(obj);
-	e.displaylen = strlen(e.text);
-	index = entries->len;
-	g_array_append_val(entries, e);
+	index = folder_add(entries, json_string(obj, "name"),
+	    folder_path(entries, parent), parent, chromium_id(obj, account));
 	if (json_object_object_get_ex(obj, "children", &children) &&
 	    json_object_is_type(children, json_type_array))
 		for (i = 0; i < json_object_array_length(children); i++)
 			bookmark_walk(entries, json_object_array_get_idx(children, i),
-			    index, folderpath);
-	g_free(folderpath);
-	g_free(name);
+			    index, nicknames, account);
 }
 
 static char *
-bookmarks_load(GArray *entries, const char *path)
+bookmarks_json(GArray *entries, const char *path, gboolean nicknames,
+    gboolean account)
 {
 	struct json_object *doc, *roots, *root, *children;
 	char *error = NULL;
@@ -187,47 +236,142 @@ bookmarks_load(GArray *entries, const char *path)
 	} else {
 		for (i = 0; i < json_object_array_length(children); i++)
 			bookmark_walk(entries, json_object_array_get_idx(children, i),
-			    ROOT, "Bookmarks");
+			    ROOT, nicknames, account);
 	}
 	json_object_put(doc);
 	return error;
 }
 
 static char *
-history_read(GArray *entries, const char *path, int flags, int *status)
+chromium_bookmarks(Data *d, GArray *entries)
+{
+	char *local = g_build_filename(d->profile, "Bookmarks", NULL);
+	char *account = g_build_filename(d->profile, "AccountBookmarks", NULL);
+	char *error = NULL;
+	gboolean have_local = g_file_test(local, G_FILE_TEST_EXISTS);
+	gboolean have_account = g_file_test(account, G_FILE_TEST_EXISTS);
+
+	if (have_local || !have_account)
+		error = bookmarks_json(entries, local, has_nicknames(d), FALSE);
+	if (!error && have_account)
+		error = bookmarks_json(entries, account, has_nicknames(d), TRUE);
+	g_free(local);
+	g_free(account);
+	return error;
+}
+
+static const char *
+column(sqlite3_stmt *stmt, int i)
+{
+	return (const char *)sqlite3_column_text(stmt, i);
+}
+
+static int
+read_history(GArray *entries, sqlite3 *db, const char *sql)
+{
+	sqlite3_stmt *stmt = NULL;
+	int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
+
+	if (rc == SQLITE_OK)
+		while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
+			entry_add(entries, column(stmt, 0), column(stmt, 1), NULL, ROOT);
+	sqlite3_finalize(stmt);
+	return rc == SQLITE_DONE ? SQLITE_OK : rc;
+}
+
+static int
+chromium_history(GArray *entries, sqlite3 *db)
+{
+	return read_history(entries, db,
+	    "SELECT title, url FROM urls WHERE hidden = 0 AND last_visit_time > 0 "
+	    "ORDER BY last_visit_time DESC, id DESC");
+}
+
+static int
+firefox_history(GArray *entries, sqlite3 *db)
+{
+	return read_history(entries, db,
+	    "SELECT title, url FROM moz_places WHERE hidden = 0 "
+	    "AND last_visit_date > 0 ORDER BY last_visit_date DESC, id DESC");
+}
+
+/* Traverse only menu and toolbar roots, in bookmark position order.
+ * The depth-first sort lets a small stack resolve parents without extra queries. */
+static int
+firefox_bookmarks(GArray *entries, sqlite3 *db)
 {
 	static const char sql[] =
-		"SELECT title, url FROM urls "
-		"WHERE hidden = 0 AND last_visit_time > 0 "
-		"ORDER BY last_visit_time DESC, id DESC";
-	sqlite3 *db = NULL;
+	    "WITH RECURSIVE tree(id, type, fk, title, guid, depth, path) AS ("
+	    " SELECT id, type, fk, title, guid, 0, CASE guid WHEN 'toolbar_____' THEN '0' ELSE '1' END"
+	    " FROM moz_bookmarks WHERE guid IN ('toolbar_____', 'menu________') AND type=2"
+	    " UNION ALL SELECT b.id, b.type, b.fk, b.title, b.guid, t.depth+1,"
+	    " t.path || '/' || printf('%020lld:%020lld', b.position, b.id)"
+	    " FROM moz_bookmarks b JOIN tree t ON b.parent=t.id"
+	    " WHERE t.type=2 AND b.type IN (1,2) AND t.depth<127)"
+	    " SELECT t.type, COALESCE(NULLIF(t.title,''), p.title), p.url, t.guid, t.depth,"
+	    " (SELECT min(k.keyword) FROM moz_keywords k WHERE k.place_id=p.id"
+	    " AND (k.post_data IS NULL OR k.post_data='') AND k.keyword<>''"
+	    " AND instr(lower(p.url),'%s')=0)"
+	    " FROM tree t LEFT JOIN moz_places p ON t.fk=p.id ORDER BY t.path";
 	sqlite3_stmt *stmt = NULL;
+	unsigned int stack[128], parent;
+	const char *guid, *title, *url;
+	Entry *e;
+	int depth, rc;
+
+	rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
+	if (rc != SQLITE_OK)
+		goto done;
+	while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+		depth = sqlite3_column_int(stmt, 4);
+		parent = depth ? stack[depth - 1] : ROOT;
+		guid = column(stmt, 3);
+		title = column(stmt, 1);
+		if (sqlite3_column_int(stmt, 0) == 2) {
+			if (!depth && (!title || !*title))
+				title = g_strcmp0(guid, "toolbar_____") == 0 ?
+				    "Bookmarks Toolbar" : "Bookmarks Menu";
+			stack[depth] = folder_add(entries, title,
+			    folder_path(entries, parent), parent,
+			    guid ? g_strconcat("guid:", guid, NULL) : NULL);
+		} else {
+			url = column(stmt, 2);
+			if (!url || g_str_has_prefix(url, "place:"))
+				continue;
+			e = entry_add(entries, title, url, column(stmt, 5), parent);
+			if (e && guid)
+				e->id = g_strconcat("guid:", guid, NULL);
+		}
+	}
+done:
+	sqlite3_finalize(stmt);
+	return rc == SQLITE_DONE ? SQLITE_OK : rc;
+}
+
+typedef int (*DbReader)(GArray *, sqlite3 *);
+
+static char *
+database_read(GArray *entries, const char *path, int flags, int *status,
+    DbReader reader)
+{
+	sqlite3 *db = NULL;
 	char *error = NULL;
 	int rc;
 
 	rc = sqlite3_open_v2(path, &db, flags, NULL);
-	if (rc != SQLITE_OK)
-		goto fail;
-	sqlite3_busy_timeout(db, 75);
-	rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
-	if (rc != SQLITE_OK)
-		goto fail;
-	while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
-		entry_add(entries,
-		    (const char *)sqlite3_column_text(stmt, 0),
-		    (const char *)sqlite3_column_text(stmt, 1), NULL, ROOT);
-	if (rc != SQLITE_DONE)
-		goto fail;
-	goto done;
-fail:
-	if (db && sqlite3_errcode(db) != SQLITE_OK)
-		rc = sqlite3_extended_errcode(db);
-	error = g_strdup_printf("Cannot read History: %s",
-	    db ? sqlite3_errmsg(db) : sqlite3_errstr(rc));
-done:
+	if (rc == SQLITE_OK) {
+		sqlite3_busy_timeout(db, 75);
+		sqlite3_extended_result_codes(db, 1);
+		rc = reader(entries, db);
+	}
+	if (rc != SQLITE_OK) {
+		if (db && sqlite3_errcode(db) != SQLITE_OK)
+			rc = sqlite3_extended_errcode(db);
+		error = g_strdup_printf("Cannot read browser database: %s",
+		    db && sqlite3_errcode(db) != SQLITE_OK ? sqlite3_errmsg(db) : sqlite3_errstr(rc));
+	}
 	if (status)
 		*status = rc;
-	sqlite3_finalize(stmt);
 	sqlite3_close(db);
 	return error;
 }
@@ -275,7 +419,7 @@ copy_file(const char *src, const char *dst, GError **error)
 }
 
 static char *
-history_snapshot(GArray *entries, const char *path)
+database_snapshot(GArray *entries, const char *path, DbReader reader)
 {
 	Snapshot files[G_N_ELEMENTS(suffixes)] = { 0 };
 	struct stat st;
@@ -284,13 +428,13 @@ history_snapshot(GArray *entries, const char *path)
 	unsigned int i;
 	int exists;
 
-	dir = g_dir_make_tmp("rofi-vivaldi-XXXXXX", &err);
+	dir = g_dir_make_tmp("rofi-webnav-XXXXXX", &err);
 	if (!dir) {
 		error = g_strdup(err->message);
 		g_error_free(err);
 		return error;
 	}
-	base = g_build_filename(dir, "History", NULL);
+	base = g_build_filename(dir, "Database", NULL);
 	for (i = 0; i < G_N_ELEMENTS(files); i++) {
 		files[i].src = g_strconcat(path, suffixes[i], NULL);
 		files[i].dst = g_strconcat(base, suffixes[i], NULL);
@@ -314,12 +458,12 @@ history_snapshot(GArray *entries, const char *path)
 		exists = file_state(files[i].src, &st);
 		if (exists != files[i].exists ||
 		    (exists && !same_stat(&files[i].st, &st))) {
-			error = g_strdup("History changed while copying");
+			error = g_strdup("Browser database changed while copying");
 			goto done;
 		}
 	}
 	/* Recovery may write to the private copy, never to the browser's DB. */
-	error = history_read(entries, base, SQLITE_OPEN_READWRITE, NULL);
+	error = database_read(entries, base, SQLITE_OPEN_READWRITE, NULL, reader);
 done:
 	shm = g_strconcat(base, "-shm", NULL);
 	g_unlink(shm);
@@ -336,12 +480,12 @@ done:
 }
 
 static char *
-history_load(GArray *entries, const char *path)
+database_load(GArray *entries, const char *path, DbReader reader)
 {
 	char *error;
 	int rc, i;
 
-	error = history_read(entries, path, SQLITE_OPEN_READONLY, &rc);
+	error = database_read(entries, path, SQLITE_OPEN_READONLY, &rc, reader);
 	if (!error)
 		return NULL;
 	switch (rc & 0xff) {
@@ -357,7 +501,7 @@ history_load(GArray *entries, const char *path)
 	for (i = 0; i < 3; i++) {
 		g_free(error);
 		g_array_set_size(entries, 0);
-		error = history_snapshot(entries, path);
+		error = database_snapshot(entries, path, reader);
 		if (!error)
 			break;
 		if (i < 2)
@@ -371,7 +515,7 @@ state_load(Data *d)
 {
 	GKeyFile *file = g_key_file_new();
 
-	if (!g_key_file_load_from_file(file, d->statefile, G_KEY_FILE_NONE, NULL)) {
+	if (!d->statefile || !g_key_file_load_from_file(file, d->statefile, G_KEY_FILE_NONE, NULL)) {
 		g_key_file_unref(file);
 		file = g_key_file_new();
 	}
@@ -438,8 +582,12 @@ state_write(Data *d, const char *text)
 static void
 state_set(Data *d, const char *group, const char *key, const char *id)
 {
-	GKeyFile *file = state_load(d);
+	GKeyFile *file;
 	char *old, *text;
+
+	if (!d->statefile)
+		return;
+	file = state_load(d);
 
 	old = g_key_file_get_string(file, group, key, NULL);
 	if (g_strcmp0(old, id)) {
@@ -549,7 +697,7 @@ view_helpers_init(void)
 		g_module_close(module);
 	}
 	if (!view.available)
-		g_warning("rofi-vivaldi: selection restoration unavailable in this Rofi build");
+		g_warning("rofi-webnav: selection restoration unavailable in this Rofi build");
 }
 
 static gboolean
@@ -652,6 +800,87 @@ preprocess_input(Mode *sw, const char *input)
 	return g_strdup(input);
 }
 
+static gboolean
+profile_has(const char *profile, const char *name)
+{
+	char *path = g_build_filename(profile, name, NULL);
+	gboolean exists = g_file_test(path, G_FILE_TEST_IS_REGULAR);
+
+	g_free(path);
+	return exists;
+}
+
+static char *
+firefox_profile_at(const char *dir)
+{
+	GKeyFile *file = g_key_file_new();
+	char *ini = g_build_filename(dir, "profiles.ini", NULL);
+	char **groups;
+	char *choice = NULL, *value, *path;
+	int pass;
+	unsigned int i;
+	gboolean ambiguous;
+
+	if (!g_key_file_load_from_file(file, ini, G_KEY_FILE_NONE, NULL))
+		goto done;
+	groups = g_key_file_get_groups(file, NULL);
+	/* Install defaults first, then legacy default, then a sole usable profile. */
+	for (pass = 0; pass < 3; pass++) {
+		ambiguous = FALSE;
+		for (i = 0; groups[i]; i++) {
+			if (!pass && g_str_has_prefix(groups[i], "Install")) {
+				value = g_key_file_get_string(file, groups[i], "Default", NULL);
+			} else if (pass && g_str_has_prefix(groups[i], "Profile") &&
+			    (pass == 2 || g_key_file_get_integer(file, groups[i], "Default", NULL) == 1)) {
+				value = g_key_file_get_string(file, groups[i], "Path", NULL);
+			} else {
+				continue;
+			}
+			if (!value || !*value) {
+				g_free(value);
+				continue;
+			}
+			path = g_canonicalize_filename(value, dir);
+			g_free(value);
+			if (!profile_has(path, "places.sqlite")) {
+				g_free(path);
+				continue;
+			}
+			if (!choice)
+				choice = path;
+			else {
+				if (strcmp(choice, path))
+					ambiguous = TRUE;
+				g_free(path);
+			}
+		}
+		if (choice && !ambiguous)
+			break;
+		g_clear_pointer(&choice, g_free);
+	}
+	g_strfreev(groups);
+done:
+	g_free(ini);
+	g_key_file_unref(file);
+	return choice;
+}
+
+static char *
+firefox_profile(void)
+{
+	char *dir, *profile;
+
+	dir = g_build_filename(g_get_user_config_dir(), "mozilla", "firefox", NULL);
+	profile = firefox_profile_at(dir);
+	g_free(dir);
+	if (!profile) {
+		dir = g_build_filename(g_get_home_dir(), ".mozilla", "firefox", NULL);
+		profile = firefox_profile_at(dir);
+		g_free(dir);
+	}
+	return profile;
+}
+
 static void
 list_load(Data *d)
 {
@@ -666,9 +895,20 @@ list_load(Data *d)
 		g_array_set_clear_func(list->entries, entry_free);
 	}
 	g_clear_pointer(&list->error, g_free);
-	path = g_build_filename(d->profile, names[source], NULL);
-	list->error = source == BOOKMARKS
-	    ? bookmarks_load(list->entries, path) : history_load(list->entries, path);
+	if (d->profile_error) {
+		list->error = g_strdup(d->profile_error);
+	} else if (d->browser->kind == FIREFOX) {
+		path = g_build_filename(d->profile, "places.sqlite", NULL);
+		list->error = database_load(list->entries, path,
+		    source == BOOKMARKS ? firefox_bookmarks : firefox_history);
+		g_free(path);
+	} else if (source == BOOKMARKS) {
+		list->error = chromium_bookmarks(d, list->entries);
+	} else {
+		path = g_build_filename(d->profile, "History", NULL);
+		list->error = database_load(list->entries, path, chromium_history);
+		g_free(path);
+	}
 	if (list->error) {
 		g_array_set_size(list->entries, 0);
 		if (source == BOOKMARKS)
@@ -676,44 +916,80 @@ list_load(Data *d)
 	} else if (source == BOOKMARKS) {
 		folder_restore(d);
 	}
-	g_free(path);
 done:
 	if (source == BOOKMARKS)
 		bookmark_view(d);
 }
 
 static int
-vivaldi_init(Mode *sw)
+webnav_init(Mode *sw)
 {
 	Data *d;
-	const char *profile, *browser, *mode, *remember;
-	char *hash;
+	const char *profile, *browser, *mode, *remember, *exec;
+	char *hash, *key, *alt;
+	unsigned int i;
 
 	if (sw->private_data)
 		return TRUE;
 	d = g_new0(Data, 1);
 	d->folder = ROOT;
-	remember = g_getenv("ROFI_VIVALDI_REMEMBER_ROW");
-	d->remember_row = g_strcmp0(remember, "0") &&
-	    g_strcmp0(remember, "false");
-	profile = g_getenv("ROFI_VIVALDI_PROFILE");
-	d->profile = profile && *profile ? g_canonicalize_filename(profile, NULL)
-	    : g_build_filename(g_get_user_config_dir(), "vivaldi", "Default", NULL);
-	hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, d->profile, -1);
-	d->statefile = g_build_filename(g_get_user_state_dir(), "rofi-vivaldi",
-	    hash, NULL);
-	g_free(hash);
-	browser = g_getenv("ROFI_VIVALDI_BROWSER");
-	d->browser = browser && *browser ? g_strdup(browser)
-	    : g_find_program_in_path("vivaldi");
-	if (!d->browser)
-		d->browser = g_find_program_in_path("vivaldi-stable");
-	if (!d->browser)
-		d->browser = g_strdup("vivaldi");
-	mode = g_getenv("ROFI_VIVALDI_MODE");
+	remember = g_getenv("ROFI_WEBNAV_REMEMBER_ROW");
+	d->remember_row = g_strcmp0(remember, "0") && g_strcmp0(remember, "false");
+	browser = g_getenv("ROFI_WEBNAV_BROWSER");
+	if (!browser || !*browser)
+		browser = "vivaldi";
+	if (!strcmp(browser, "google-chrome"))
+		browser = "chrome";
+	else if (!strcmp(browser, "brave-browser"))
+		browser = "brave";
+	else if (!strcmp(browser, "microsoft-edge"))
+		browser = "edge";
+	for (i = 0; i < G_N_ELEMENTS(browsers); i++)
+		if (!strcmp(browser, browsers[i].name)) {
+			d->browser = &browsers[i];
+			break;
+		}
+	if (!d->browser) {
+		d->browser = &browsers[0];
+		d->profile_error = g_strdup_printf("Unsupported browser: %s", browser);
+	}
+	profile = g_getenv("ROFI_WEBNAV_PROFILE");
+	if (profile && *profile) {
+		d->profile = g_canonicalize_filename(profile, NULL);
+	} else if (d->browser->kind == FIREFOX) {
+		d->profile = firefox_profile();
+	} else {
+		d->profile = g_build_filename(g_get_user_config_dir(), d->browser->dir, NULL);
+		if (!strcmp(d->browser->name, "opera") &&
+		    !profile_has(d->profile, "Bookmarks") && !profile_has(d->profile, "History")) {
+			alt = g_build_filename(d->profile, "Default", NULL);
+			if (profile_has(alt, "Bookmarks") || profile_has(alt, "History")) {
+				g_free(d->profile);
+				d->profile = alt;
+			} else {
+				g_free(alt);
+			}
+		}
+	}
+	if (!d->profile && !d->profile_error)
+		d->profile_error = g_strdup("Cannot determine Firefox profile; set ROFI_WEBNAV_PROFILE");
+	if (d->profile) {
+		key = g_strdup_printf("%s\n%s", d->browser->name, d->profile);
+		hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, key, -1);
+		d->statefile = g_build_filename(g_get_user_state_dir(), "rofi-webnav", hash, NULL);
+		g_free(hash);
+		g_free(key);
+	}
+	exec = g_getenv("ROFI_WEBNAV_EXEC");
+	d->exec = exec && *exec ? g_strdup(exec) : g_find_program_in_path(d->browser->exec);
+	if (!d->exec && d->browser->alternate)
+		d->exec = g_find_program_in_path(d->browser->alternate);
+	if (!d->exec)
+		d->exec = g_strdup(d->browser->exec);
+	mode = g_getenv("ROFI_WEBNAV_MODE");
 	if (g_strcmp0(mode, "history") == 0)
 		d->current = HISTORY;
-	else if (g_strcmp0(mode, "nicknames") == 0)
+	else if (has_nicknames(d) && g_strcmp0(mode, "nicknames") == 0)
 		d->current = NICKNAMES;
 	else if (g_strcmp0(mode, "folders") == 0)
 		d->current = FOLDERS;
@@ -727,7 +1003,7 @@ vivaldi_init(Mode *sw)
 }
 
 static void
-vivaldi_destroy(Mode *sw)
+webnav_destroy(Mode *sw)
 {
 	Data *d = sw->private_data;
 	unsigned int i;
@@ -743,7 +1019,8 @@ vivaldi_destroy(Mode *sw)
 	}
 	g_free(d->profile);
 	g_free(d->statefile);
-	g_free(d->browser);
+	g_free(d->exec);
+	g_free(d->profile_error);
 	g_free(d->error);
 	g_free(d);
 	sw->private_data = NULL;
@@ -768,7 +1045,7 @@ get_entry(const Mode *sw, unsigned int index)
 }
 
 static unsigned int
-vivaldi_count(const Mode *sw)
+webnav_count(const Mode *sw)
 {
 	Data *d = sw->private_data;
 
@@ -777,7 +1054,7 @@ vivaldi_count(const Mode *sw)
 }
 
 static int
-vivaldi_match(const Mode *sw, rofi_int_matcher **tokens, unsigned int index)
+webnav_match(const Mode *sw, rofi_int_matcher **tokens, unsigned int index)
 {
 	Data *d = sw->private_data;
 	Entry *e = get_entry(sw, index);
@@ -842,6 +1119,7 @@ message(const Mode *sw)
 	List *list = &d->lists[d->current == HISTORY ? HISTORY : BOOKMARKS];
 	const char *error = d->error ? d->error : list->error;
 	char *head, *escaped, *out;
+	const char *hint;
 	const char *path = d->current == HISTORY ? "History" : "Bookmarks";
 
 	if (d->current == NICKNAMES)
@@ -850,12 +1128,13 @@ message(const Mode *sw)
 		path = d->folder == ROOT ? "Bookmarks"
 		    : strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
 	escaped = g_markup_escape_text(path, -1);
-	head = g_strdup_printf("<b>%s</b> (%u)  |  Alt+f: %s  |  Alt+t: %s  |  Alt+n: %s",
-	    escaped, vivaldi_count(sw) -
+	hint = !has_nicknames(d) ? "" : d->current == NICKNAMES
+	    ? "  |  Alt+n: Bookmarks" : "  |  Alt+n: Nicknames";
+	head = g_strdup_printf("<b>%s</b> (%u)  |  Alt+f: %s  |  Alt+t: %s%s",
+	    escaped, webnav_count(sw) -
 	    (d->current == FOLDERS && d->folder != ROOT),
 	    d->current == FOLDERS ? "Bookmarks" : "Folders",
-	    d->current == HISTORY ? "Bookmarks" : "History",
-	    d->current == NICKNAMES ? "Bookmarks" : "Nicknames");
+	    d->current == HISTORY ? "Bookmarks" : "History", hint);
 	g_free(escaped);
 	if (!error)
 		return head;
@@ -870,13 +1149,31 @@ static gboolean
 open_url(Data *d, const char *url)
 {
 	GError *error = NULL;
-	char *parent = g_path_get_dirname(d->profile);
-	char *name = g_path_get_basename(d->profile);
-	char *userdir = g_strdup_printf("--user-data-dir=%s", parent);
-	char *profile = g_strdup_printf("--profile-directory=%s", name);
-	char *argv[] = { d->browser, userdir, profile, (char *)url, NULL };
+	char *parent = NULL, *name = NULL, *userdir = NULL, *profile = NULL;
+	char *argv[6] = { d->exec, NULL };
 	gboolean ok;
 
+	if (d->browser->kind == FIREFOX) {
+		argv[1] = "--profile";
+		argv[2] = d->profile;
+		argv[3] = "--new-tab";
+		argv[4] = (char *)url;
+	} else {
+		name = g_path_get_basename(d->profile);
+		if (!strcmp(d->browser->name, "opera") && strcmp(name, "Default") &&
+		    !g_str_has_prefix(name, "Profile ")) {
+			userdir = g_strdup_printf("--user-data-dir=%s", d->profile);
+			argv[1] = userdir;
+			argv[2] = (char *)url;
+		} else {
+			parent = g_path_get_dirname(d->profile);
+			userdir = g_strdup_printf("--user-data-dir=%s", parent);
+			profile = g_strdup_printf("--profile-directory=%s", name);
+			argv[1] = userdir;
+			argv[2] = profile;
+			argv[3] = (char *)url;
+		}
+	}
 	ok = g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH,
 	    NULL, NULL, NULL, &error);
 	if (!ok) {
@@ -891,12 +1188,15 @@ open_url(Data *d, const char *url)
 }
 
 static ModeMode
-vivaldi_result(Mode *sw, int retv, char **input, unsigned int index)
+webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 {
 	Data *d = sw->private_data;
 	Entry *e;
 
 	(void)input;
+	if ((retv & MENU_CUSTOM_COMMAND) && (retv & MENU_LOWER_MASK) == 2 &&
+	    !has_nicknames(d))
+		return RELOAD_DIALOG;
 	restore_cancel(d);
 	g_clear_pointer(&d->error, g_free);
 	if (retv & MENU_CUSTOM_COMMAND) {
@@ -959,15 +1259,15 @@ vivaldi_result(Mode *sw, int retv, char **input, unsigned int index)
 
 G_MODULE_EXPORT Mode mode = {
 	.abi_version = ABI_VERSION,
-	.name = "vivaldi",
+	.name = "webnav",
 	.type = MODE_TYPE_SWITCHER,
-	._init = vivaldi_init,
-	._destroy = vivaldi_destroy,
-	._get_num_entries = vivaldi_count,
-	._token_match = vivaldi_match,
+	._init = webnav_init,
+	._destroy = webnav_destroy,
+	._get_num_entries = webnav_count,
+	._token_match = webnav_match,
 	._preprocess_input = preprocess_input,
 	._get_display_value = print_entry,
 	._get_completion = completion,
 	._get_message = message,
-	._result = vivaldi_result,
+	._result = webnav_result,
 };

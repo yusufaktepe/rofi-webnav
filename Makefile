@@ -4,22 +4,22 @@ PLUGIN_DIR ?= $(shell $(PKG_CONFIG) --variable=pluginsdir rofi)
 PACKAGES = rofi glib-2.0 gio-2.0 gmodule-2.0 cairo json-c sqlite3
 CFLAGS ?= -O2
 
-all: vivaldi.so
+all: webnav.so
 
-vivaldi.so: vivaldi.c
+webnav.so: webnav.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC -shared \
 		$$($(PKG_CONFIG) --cflags $(PACKAGES)) -o $@ $< \
 		$(LDFLAGS) $$($(PKG_CONFIG) --libs $(PACKAGES))
 
-install: vivaldi.so
+install: webnav.so
 	test -n "$(PLUGIN_DIR)"
-	install -Dm755 vivaldi.so "$(DESTDIR)$(PLUGIN_DIR)/vivaldi.so"
+	install -Dm755 webnav.so "$(DESTDIR)$(PLUGIN_DIR)/webnav.so"
 
 uninstall:
 	test -n "$(PLUGIN_DIR)"
-	rm -f "$(DESTDIR)$(PLUGIN_DIR)/vivaldi.so"
+	rm -f "$(DESTDIR)$(PLUGIN_DIR)/webnav.so"
 
 clean:
-	rm -f vivaldi.so
+	rm -f webnav.so
 
 .PHONY: all install uninstall clean
