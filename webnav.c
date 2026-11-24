@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -39,7 +40,7 @@ typedef struct {
 	char *url;
 	char *text;
 	char *nickname, *id;
-	unsigned int parent;
+	unsigned int parent, end; /* Exclusive end of a folder subtree. */
 	size_t displaylen; /* Length of title and URL, before nickname. */
 } Entry;
 
@@ -52,7 +53,8 @@ typedef struct {
 	List lists[NLISTS];
 	GPtrArray *visible; /* Borrows entries from the bookmark array. */
 	Entry **ranked;
-	unsigned int priority, current, folder;
+	unsigned int priority, ranked_cap, current, folder;
+	sqlite3_int64 history_limit;
 	guint restore_source;
 	gboolean remember_row;
 	const Browser *browser;
@@ -91,27 +93,29 @@ entry_add(GArray *entries, const char *title, const char *url,
     const char *nickname, unsigned int parent)
 {
 	Entry e = { 0 };
-	char *name, *link, *nick, *text;
+	char *name, *link, *nick;
+	gboolean titled;
 
 	if (!url || !g_uri_peek_scheme(url))
 		return NULL;
-	name = clean_text(title);
+	name = title && *title ? clean_text(title) : NULL;
 	link = clean_text(url);
+	nick = nickname && *nickname ? clean_text(nickname) : NULL;
+	titled = name && *name && strcmp(name, link);
 	e.parent = parent;
 	e.url = g_strdup(url);
-	e.text = *name && strcmp(name, link)
-	    ? g_strdup_printf("%s\n%s", name, link) : g_strdup(link);
-	e.displaylen = strlen(e.text);
-	if (nickname && *nickname) {
-		nick = clean_text(nickname);
-		if (*nick) {
-			text = g_strconcat(e.text, "\n", nick, NULL);
-			g_free(e.text);
-			e.text = text;
-			e.nickname = g_utf8_casefold(nick, -1);
-		}
-		g_free(nick);
+	e.displaylen = strlen(link) + (titled ? strlen(name) + 1 : 0);
+	if (nick && *nick) {
+		e.text = g_strdup_printf("%s%s%s\n%s", titled ? name : "",
+		    titled ? "\n" : "", link, nick);
+		e.nickname = g_utf8_casefold(nick, -1);
+	} else if (titled) {
+		e.text = g_strdup_printf("%s\n%s", name, link);
+	} else {
+		e.text = link;
+		link = NULL;
 	}
+	g_free(nick);
 	g_free(name);
 	g_free(link);
 	g_array_append_val(entries, e);
@@ -155,6 +159,7 @@ folder_add(GArray *entries, const char *title, const char *path,
 	e.parent = parent;
 	e.text = g_strdup_printf("%s\n%s / %s", name, path, name);
 	e.id = id;
+	e.end = index + 1;
 	e.displaylen = strlen(e.text);
 	g_array_append_val(entries, e);
 	g_free(name);
@@ -212,6 +217,7 @@ bookmark_walk(GArray *entries, struct json_object *obj,
 		for (i = 0; i < json_object_array_length(children); i++)
 			bookmark_walk(entries, json_object_array_get_idx(children, i),
 			    index, nicknames, account);
+	g_array_index(entries, Entry, index).end = entries->len;
 }
 
 static char *
@@ -267,11 +273,13 @@ column(sqlite3_stmt *stmt, int i)
 }
 
 static int
-read_history(GArray *entries, sqlite3 *db, const char *sql)
+read_history(GArray *entries, sqlite3 *db, const char *sql, sqlite3_int64 limit)
 {
 	sqlite3_stmt *stmt = NULL;
 	int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
 
+	if (rc == SQLITE_OK)
+		rc = sqlite3_bind_int64(stmt, 1, limit);
 	if (rc == SQLITE_OK)
 		while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
 			entry_add(entries, column(stmt, 0), column(stmt, 1), NULL, ROOT);
@@ -280,25 +288,25 @@ read_history(GArray *entries, sqlite3 *db, const char *sql)
 }
 
 static int
-chromium_history(GArray *entries, sqlite3 *db)
+chromium_history(GArray *entries, sqlite3 *db, sqlite3_int64 limit)
 {
 	return read_history(entries, db,
 	    "SELECT title, url FROM urls WHERE hidden = 0 AND last_visit_time > 0 "
-	    "ORDER BY last_visit_time DESC, id DESC");
+	    "ORDER BY last_visit_time DESC, id DESC LIMIT ?1", limit);
 }
 
 static int
-firefox_history(GArray *entries, sqlite3 *db)
+firefox_history(GArray *entries, sqlite3 *db, sqlite3_int64 limit)
 {
 	return read_history(entries, db,
 	    "SELECT title, url FROM moz_places WHERE hidden = 0 "
-	    "AND last_visit_date > 0 ORDER BY last_visit_date DESC, id DESC");
+	    "AND last_visit_date > 0 ORDER BY last_visit_date DESC, id DESC LIMIT ?1", limit);
 }
 
 /* Traverse only menu and toolbar roots, in bookmark position order.
  * The depth-first sort lets a small stack resolve parents without extra queries. */
 static int
-firefox_bookmarks(GArray *entries, sqlite3 *db)
+firefox_bookmarks(GArray *entries, sqlite3 *db, sqlite3_int64 limit)
 {
 	static const char sql[] =
 	    "WITH RECURSIVE tree(id, type, fk, title, guid, depth, path) AS ("
@@ -317,13 +325,16 @@ firefox_bookmarks(GArray *entries, sqlite3 *db)
 	unsigned int stack[128], parent;
 	const char *guid, *title, *url;
 	Entry *e;
-	int depth, rc;
+	int depth, rc, open = 0;
 
+	(void)limit;
 	rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
 	if (rc != SQLITE_OK)
 		goto done;
 	while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
 		depth = sqlite3_column_int(stmt, 4);
+		while (open > depth)
+			g_array_index(entries, Entry, stack[--open]).end = entries->len;
 		parent = depth ? stack[depth - 1] : ROOT;
 		guid = column(stmt, 3);
 		title = column(stmt, 1);
@@ -334,6 +345,7 @@ firefox_bookmarks(GArray *entries, sqlite3 *db)
 			stack[depth] = folder_add(entries, title,
 			    folder_path(entries, parent), parent,
 			    guid ? g_strconcat("guid:", guid, NULL) : NULL);
+			open = depth + 1;
 		} else {
 			url = column(stmt, 2);
 			if (!url || g_str_has_prefix(url, "place:"))
@@ -344,15 +356,17 @@ firefox_bookmarks(GArray *entries, sqlite3 *db)
 		}
 	}
 done:
+	while (open > 0)
+		g_array_index(entries, Entry, stack[--open]).end = entries->len;
 	sqlite3_finalize(stmt);
 	return rc == SQLITE_DONE ? SQLITE_OK : rc;
 }
 
-typedef int (*DbReader)(GArray *, sqlite3 *);
+typedef int (*DbReader)(GArray *, sqlite3 *, sqlite3_int64);
 
 static char *
 database_read(GArray *entries, const char *path, int flags, int *status,
-    DbReader reader)
+    DbReader reader, sqlite3_int64 limit)
 {
 	sqlite3 *db = NULL;
 	char *error = NULL;
@@ -362,7 +376,7 @@ database_read(GArray *entries, const char *path, int flags, int *status,
 	if (rc == SQLITE_OK) {
 		sqlite3_busy_timeout(db, 75);
 		sqlite3_extended_result_codes(db, 1);
-		rc = reader(entries, db);
+		rc = reader(entries, db, limit);
 	}
 	if (rc != SQLITE_OK) {
 		if (db && sqlite3_errcode(db) != SQLITE_OK)
@@ -419,7 +433,7 @@ copy_file(const char *src, const char *dst, GError **error)
 }
 
 static char *
-database_snapshot(GArray *entries, const char *path, DbReader reader)
+database_snapshot(GArray *entries, const char *path, DbReader reader, sqlite3_int64 limit)
 {
 	Snapshot files[G_N_ELEMENTS(suffixes)] = { 0 };
 	struct stat st;
@@ -463,7 +477,7 @@ database_snapshot(GArray *entries, const char *path, DbReader reader)
 		}
 	}
 	/* Recovery may write to the private copy, never to the browser's DB. */
-	error = database_read(entries, base, SQLITE_OPEN_READWRITE, NULL, reader);
+	error = database_read(entries, base, SQLITE_OPEN_READWRITE, NULL, reader, limit);
 done:
 	shm = g_strconcat(base, "-shm", NULL);
 	g_unlink(shm);
@@ -480,12 +494,12 @@ done:
 }
 
 static char *
-database_load(GArray *entries, const char *path, DbReader reader)
+database_load(GArray *entries, const char *path, DbReader reader, sqlite3_int64 limit)
 {
 	char *error;
 	int rc, i;
 
-	error = database_read(entries, path, SQLITE_OPEN_READONLY, &rc, reader);
+	error = database_read(entries, path, SQLITE_OPEN_READONLY, &rc, reader, limit);
 	if (!error)
 		return NULL;
 	switch (rc & 0xff) {
@@ -501,7 +515,7 @@ database_load(GArray *entries, const char *path, DbReader reader)
 	for (i = 0; i < 3; i++) {
 		g_free(error);
 		g_array_set_size(entries, 0);
-		error = database_snapshot(entries, path, reader);
+		error = database_snapshot(entries, path, reader, limit);
 		if (!error)
 			break;
 		if (i < 2)
@@ -578,39 +592,48 @@ state_write(Data *d, const char *text)
 	g_free(dir);
 }
 
-/* Read/modify/write only on navigation or exit, not on every cursor move. */
+/* Update a key only if its value changed. */
+static gboolean
+state_set(GKeyFile *file, const char *group, const char *key, const char *id)
+{
+	char *old;
+	gboolean changed;
+
+	if (!key || !id)
+		return FALSE;
+	old = g_key_file_get_string(file, group, key, NULL);
+	changed = g_strcmp0(old, id) != 0;
+	if (changed)
+		g_key_file_set_string(file, group, key, id);
+	g_free(old);
+	return changed;
+}
+
+/* Save the selected row and folder location together when navigating. */
 static void
-state_set(Data *d, const char *group, const char *key, const char *id)
+state_update(Data *d, const char *key, const char *id, gboolean folder)
 {
 	GKeyFile *file;
-	char *old, *text;
+	const char *current = folder ? folder_id(d) : NULL;
+	char *text;
+	gboolean changed;
 
-	if (!d->statefile)
+	if (folder && !current) {
+		g_clear_pointer(&d->error, g_free);
+		d->error = g_strdup("Folder has no persistent identifier");
+	}
+	if (!d->statefile || (!current && (!key || !id)))
 		return;
 	file = state_load(d);
-
-	old = g_key_file_get_string(file, group, key, NULL);
-	if (g_strcmp0(old, id)) {
-		g_key_file_set_string(file, group, key, id);
+	changed = state_set(file, "selection", key, id);
+	if (current && state_set(file, "folder", "current", current))
+		changed = TRUE;
+	if (changed) {
 		text = g_key_file_to_data(file, NULL, NULL);
 		state_write(d, text);
 		g_free(text);
 	}
-	g_free(old);
 	g_key_file_unref(file);
-}
-
-static void
-folder_save(Data *d)
-{
-	const char *id = folder_id(d);
-
-	if (id)
-		state_set(d, "folder", "current", id);
-	else {
-		g_clear_pointer(&d->error, g_free);
-		d->error = g_strdup("Folder has no persistent identifier");
-	}
 }
 
 static const char *
@@ -642,7 +665,7 @@ selection_save(Data *d, const Entry *e)
 	const char *key, *id;
 
 	if (e && (key = selection_key(d)) && (id = row_id(e)))
-		state_set(d, "selection", key, id);
+		state_update(d, key, id, FALSE);
 }
 
 static unsigned int
@@ -744,31 +767,38 @@ restore_later(Mode *sw)
 		d->restore_source = g_idle_add_full(G_PRIORITY_HIGH_IDLE, restore_idle, sw, NULL);
 }
 
-/* Build a fixed-size view before Rofi reloads its rows. */
+/* Build the view before Rofi reloads its rows. Folder subtrees are contiguous. */
 static void
 bookmark_view(Data *d)
 {
 	GArray *entries = d->lists[BOOKMARKS].entries;
 	Entry *e;
-	unsigned int i, pass;
+	unsigned int i, pass, start = 0, end = entries->len;
 
 	d->priority = 0;
 	if (!d->visible)
 		d->visible = g_ptr_array_new();
 	g_ptr_array_set_size(d->visible, 0);
-	if (d->current == FOLDERS && d->folder != ROOT)
-		g_ptr_array_add(d->visible, &up);
-	/* Folders first; other views contain only URLs. */
-	for (pass = 0; pass < 2; pass++)
+	if (d->current != FOLDERS) {
 		for (i = 0; i < entries->len; i++) {
 			e = &g_array_index(entries, Entry, i);
-			if ((e->url != NULL) == (pass != 0) &&
-			    (d->current == FOLDERS ? e->parent == d->folder : e->url != NULL) &&
-			    (d->current != NICKNAMES || e->nickname))
+			if (e->url && (d->current != NICKNAMES || e->nickname))
 				g_ptr_array_add(d->visible, e);
 		}
-	if (has_nicknames(d))
-		d->ranked = g_renew(Entry *, d->ranked, d->visible->len);
+		return;
+	}
+	if (d->folder != ROOT) {
+		g_ptr_array_add(d->visible, &up);
+		start = d->folder + 1;
+		end = g_array_index(entries, Entry, d->folder).end;
+	}
+	/* Visit only direct children, skipping each nested subtree. */
+	for (pass = 0; pass < 2; pass++)
+		for (i = start; i < end; i = e->url ? i + 1 : e->end) {
+			e = &g_array_index(entries, Entry, i);
+			if ((e->url != NULL) == (pass != 0))
+				g_ptr_array_add(d->visible, e);
+		}
 }
 
 /* Rofi preprocesses on the main thread before running its match workers. */
@@ -786,8 +816,13 @@ preprocess_input(Mode *sw, const char *input)
 	query = g_utf8_casefold(input, -1);
 	for (i = 0; i < d->visible->len; i++) {
 		e = g_ptr_array_index(d->visible, i);
-		if (e->nickname && !strcmp(e->nickname, query))
+		if (e->nickname && !strcmp(e->nickname, query)) {
+			if (d->ranked_cap < d->visible->len) {
+				d->ranked = g_renew(Entry *, d->ranked, d->visible->len);
+				d->ranked_cap = d->visible->len;
+			}
 			d->ranked[d->priority++] = e;
+		}
 	}
 	if (d->priority) {
 		n = d->priority;
@@ -901,13 +936,13 @@ list_load(Data *d)
 	} else if (d->browser->kind == FIREFOX) {
 		path = g_build_filename(d->profile, "places.sqlite", NULL);
 		list->error = database_load(list->entries, path,
-		    source == BOOKMARKS ? firefox_bookmarks : firefox_history);
+		    source == BOOKMARKS ? firefox_bookmarks : firefox_history, d->history_limit);
 		g_free(path);
 	} else if (source == BOOKMARKS) {
 		list->error = chromium_bookmarks(d, list->entries);
 	} else {
 		path = g_build_filename(d->profile, "History", NULL);
-		list->error = database_load(list->entries, path, chromium_history);
+		list->error = database_load(list->entries, path, chromium_history, d->history_limit);
 		g_free(path);
 	}
 	if (list->error) {
@@ -926,14 +961,23 @@ static int
 webnav_init(Mode *sw)
 {
 	Data *d;
-	const char *profile, *browser, *mode, *remember, *exec;
+	const char *profile, *browser, *mode, *remember, *limit;
 	char *hash, *key, *alt;
+	long long count;
 	unsigned int i;
 
 	if (sw->private_data)
 		return TRUE;
 	d = g_new0(Data, 1);
 	d->folder = ROOT;
+	d->history_limit = -1;
+	limit = g_getenv("ROFI_WEBNAV_HISTORY_LIMIT");
+	if (limit && *limit && !limit[strspn(limit, "0123456789")]) {
+		errno = 0;
+		count = strtoll(limit, NULL, 10);
+		if (!errno && count > 0)
+			d->history_limit = count;
+	}
 	remember = g_getenv("ROFI_WEBNAV_REMEMBER_ROW");
 	d->remember_row = g_strcmp0(remember, "0") && g_strcmp0(remember, "false");
 	browser = g_getenv("ROFI_WEBNAV_BROWSER");
@@ -981,12 +1025,6 @@ webnav_init(Mode *sw)
 		g_free(hash);
 		g_free(key);
 	}
-	exec = g_getenv("ROFI_WEBNAV_EXEC");
-	d->exec = exec && *exec ? g_strdup(exec) : g_find_program_in_path(d->browser->exec);
-	if (!d->exec && d->browser->alternate)
-		d->exec = g_find_program_in_path(d->browser->alternate);
-	if (!d->exec)
-		d->exec = g_strdup(d->browser->exec);
 	mode = g_getenv("ROFI_WEBNAV_MODE");
 	if (g_strcmp0(mode, "history") == 0)
 		d->current = HISTORY;
@@ -1146,14 +1184,31 @@ message(const Mode *sw)
 	return out;
 }
 
+static void
+browser_exec(Data *d)
+{
+	const char *exec;
+
+	if (d->exec)
+		return;
+	exec = g_getenv("ROFI_WEBNAV_EXEC");
+	d->exec = exec && *exec ? g_strdup(exec) : g_find_program_in_path(d->browser->exec);
+	if (!d->exec && d->browser->alternate)
+		d->exec = g_find_program_in_path(d->browser->alternate);
+	if (!d->exec)
+		d->exec = g_strdup(d->browser->exec);
+}
+
 static gboolean
 open_url(Data *d, const char *url)
 {
 	GError *error = NULL;
 	char *parent = NULL, *name = NULL, *userdir = NULL, *profile = NULL;
-	char *argv[6] = { d->exec, NULL };
+	char *argv[6] = { NULL };
 	gboolean ok;
 
+	browser_exec(d);
+	argv[0] = d->exec;
 	if (d->browser->kind == FIREFOX) {
 		argv[1] = "--profile";
 		argv[2] = d->profile;
@@ -1235,24 +1290,26 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		e = get_entry(sw, index);
 		if (!e)
 			return RELOAD_DIALOG;
-		if (d->current != HISTORY && e != &up)
-			selection_save(d, e);
 		if (!e->url) {
 			GArray *entries = d->lists[BOOKMARKS].entries;
+			const char *key = selection_key(d), *id;
 
 			if (e == &up) {
 				Entry *child = &g_array_index(entries, Entry, d->folder);
 
 				d->folder = child->parent;
-				selection_save(d, child);
+				key = selection_key(d);
+				id = row_id(child);
 			} else {
 				d->folder = (unsigned int)(e - (Entry *)entries->data);
+				id = row_id(e);
 			}
-			folder_save(d);
+			state_update(d, key, id, TRUE);
 			bookmark_view(d);
 			restore_later(sw);
 			return RESET_DIALOG;
 		}
+		selection_save(d, e);
 		return open_url(d, e->url) ? MODE_EXIT : RELOAD_DIALOG;
 	}
 	return retv & MENU_CANCEL ? MODE_EXIT : RELOAD_DIALOG;

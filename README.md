@@ -100,6 +100,7 @@ bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes 
 | `ROFI_WEBNAV_EXEC` | Browser executable selected from known names in `PATH`; override with a single executable name or absolute path |
 | `ROFI_WEBNAV_MODE` | `bookmarks` (default), `history`, `folders`, `nicknames` |
 | `ROFI_WEBNAV_REMEMBER_ROW` | Enabled by default; `0` or `false` disables selection persistence |
+| `ROFI_WEBNAV_HISTORY_LIMIT` | `0` (unlimited); positive integer limits the newest history rows |
 
 Browser aliases `google-chrome`, `brave-browser` and `microsoft-edge` are also
 accepted. Unknown browsers display an error rather than silently opening a
@@ -114,6 +115,7 @@ ROFI_WEBNAV_BROWSER=firefox ROFI_WEBNAV_MODE=nicknames rofi -modes webnav -show 
 ROFI_WEBNAV_BROWSER=chrome ROFI_WEBNAV_PROFILE="$HOME/.config/google-chrome/Profile 1" \
     rofi -modes webnav -show webnav
 ROFI_WEBNAV_REMEMBER_ROW=0 ROFI_WEBNAV_MODE=folders rofi -modes webnav -show webnav
+ROFI_WEBNAV_HISTORY_LIMIT=10000 ROFI_WEBNAV_MODE=history rofi -modes webnav -show webnav
 ```
 
 For other Chromium-compatible browsers or forks, use `chromium` with both an
@@ -150,8 +152,11 @@ to infer the currently active browser profile.
 
 Titles are bold, with smaller dimmed URLs below. The plugin uses escaped Pango
 markup and Rofi's built-in matching. Browsers without native nicknames skip
-nickname ranking entirely and do not allocate a ranking array. All data is
-loaded on first use and cached
+nickname ranking entirely and do not allocate a ranking array. Vivaldi and
+Firefox allocate ranking storage only upon an exact nickname match and reuse
+it thereafter. Flat bookmark views scan the bookmark array once; folder views
+visit only direct children using subtree boundaries. All data is loaded on
+first use and cached
 until Rofi exits. Clearing an exact nickname query can retain the last promoted
 row until the next nonempty query or view change because Rofi 2.1.x skips the
 preprocessing callback on empty input.
@@ -166,6 +171,10 @@ Bookmarks root containing the Bookmarks Toolbar and Bookmarks Menu. Firefox's
 Other/Mobile bookmarks, tags, separators and `place:` smart queries are excluded.
 
 SQLite history uses the Chromium `urls` table or Firefox's `moz_places` table.
+`ROFI_WEBNAV_HISTORY_LIMIT` limits the number of newest eligible database rows
+returned (before URL validation) in both backends. The limit is applied in SQL,
+including snapshot reads; it does not restrict bookmarks or modify browser data.
+Unset, empty, zero or invalid values leave history unlimited.
 Databases are opened read-only with a short busy timeout. If a lock or certain
 read-only/shared-memory errors prevent reading, the plugin copies the database
 and any rollback journal/WAL into a private temporary directory, checks that the
@@ -174,7 +183,8 @@ copy. Temporary files are removed afterwards. This is a best-effort snapshot,
 not a transactional backup; concurrent writes or unflushed visits may still
 prevent obtaining current data. Restart Rofi to reload.
 
-URLs are launched directly using an argument vector, not through a shell.
+Browser executable discovery is deferred until a URL is opened. URLs are
+launched directly using an argument vector, not through a shell.
 Firefox receives `--profile <path> --new-tab <url>`; standard Chromium profiles
 receive `--user-data-dir=<parent>` and `--profile-directory=<name>`. Opera's
 legacy direct-profile layout uses `--user-data-dir=<profile>`.
@@ -200,7 +210,8 @@ guid:folder-guid=guid:child-guid
 Stable bookmark GUIDs are used when available (Chromium IDs are a fallback).
 Missing/deleted entries fall back to the first row. Returning via `..` selects
 the folder just left. State writes are atomic, use mode 0600 for new files, and
-are skipped if the value is unchanged. History never reads or writes selection
+are skipped if the value is unchanged. Folder navigation saves the current
+folder and associated selection in one atomic write. History never reads or writes selection
 state. Disabling row persistence resets views to their first visible result and
 leaves previous row keys intact; folder location is still remembered. Re-enable
 the option to restore the previously stored rows. A nonempty search takes
@@ -237,3 +248,5 @@ fixtures passed for Chromium and Firefox. Compiler warnings were treated as
 errors and UBSan was enabled. Real browser installations and native Rofi headers
 were unavailable, so the full plugin build, live browser integration and UI
 restoration remain unverified.
+
+Optimization regression checks covered all seven browsers, lazy nickname ranking, folder order against the original full-scan implementation (including empty and nested folders), history limits on normal and locked databases, one state-file write per folder transition, disabled row persistence and deferred executable lookup with mock launches. Standalone harness tests passed with warnings as errors and UBSan; native Rofi and actual browser UI testing remain unverified. No runtime benchmarks were performed.
