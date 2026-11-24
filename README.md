@@ -149,7 +149,9 @@ to infer the currently active browser profile.
   keywords point to the same Firefox URL, the alphabetically first is shown.
 
 Titles are bold, with smaller dimmed URLs below. The plugin uses escaped Pango
-markup and Rofi's built-in matching. All data is loaded on first use and cached
+markup and Rofi's built-in matching. Browsers without native nicknames skip
+nickname ranking entirely and do not allocate a ranking array. All data is
+loaded on first use and cached
 until Rofi exits. Clearing an exact nickname query can retain the last promoted
 row until the next nonempty query or view change because Rofi 2.1.x skips the
 preprocessing callback on empty input.

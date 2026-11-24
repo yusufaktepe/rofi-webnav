@@ -767,7 +767,8 @@ bookmark_view(Data *d)
 			    (d->current != NICKNAMES || e->nickname))
 				g_ptr_array_add(d->visible, e);
 		}
-	d->ranked = g_renew(Entry *, d->ranked, d->visible->len);
+	if (has_nicknames(d))
+		d->ranked = g_renew(Entry *, d->ranked, d->visible->len);
 }
 
 /* Rofi preprocesses on the main thread before running its match workers. */
@@ -780,7 +781,7 @@ preprocess_input(Mode *sw, const char *input)
 	unsigned int i, n;
 
 	d->priority = 0;
-	if (d->current == HISTORY || !input || !*input)
+	if (d->current == HISTORY || !has_nicknames(d) || !input || !*input)
 		return g_strdup(input);
 	query = g_utf8_casefold(input, -1);
 	for (i = 0; i < d->visible->len; i++) {
