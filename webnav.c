@@ -1,8 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <gio/gio.h>
 #include <gmodule.h>
@@ -52,11 +56,12 @@ typedef struct {
 typedef struct {
 	List lists[NLISTS];
 	GPtrArray *visible; /* Borrows entries from the bookmark array. */
+	GPtrArray *nicknamed; /* Only nicknamed entries in the current view. */
 	Entry **ranked;
 	unsigned int priority, ranked_cap, current, folder;
 	sqlite3_int64 history_limit;
 	guint restore_source;
-	gboolean remember_row;
+	gboolean remember_row, folder_restored;
 	const Browser *browser;
 	char *profile, *exec, *statefile, *profile_error, *error;
 } Data;
@@ -574,22 +579,48 @@ folder_id(Data *d)
 	    g_array_index(d->lists[BOOKMARKS].entries, Entry, d->folder).id;
 }
 
+/* Lock the stable directory inode, not the atomically replaced state file.
+ * All profiles share this short-lived lock; no extra lock file is needed. */
+static int
+state_lock(Data *d)
+{
+	char *dir = g_path_get_dirname(d->statefile);
+	int fd = -1, rc;
+
+	if (g_mkdir_with_parents(dir, 0700) == 0) {
+		fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (fd >= 0) {
+			do {
+				rc = flock(fd, LOCK_EX);
+			} while (rc < 0 && errno == EINTR);
+			if (rc < 0) {
+				int saved = errno;
+
+				close(fd);
+				fd = -1;
+				errno = saved;
+			}
+		}
+	}
+	if (fd < 0) {
+		g_clear_pointer(&d->error, g_free);
+		d->error = g_strdup_printf("Cannot lock state: %s", g_strerror(errno));
+	}
+	g_free(dir);
+	return fd;
+}
+
 static void
 state_write(Data *d, const char *text)
 {
-	char *dir = g_path_get_dirname(d->statefile);
 	GError *err = NULL;
 
-	if (g_mkdir_with_parents(dir, 0700) < 0) {
-		g_clear_pointer(&d->error, g_free);
-		d->error = g_strdup_printf("Cannot save state: %s", g_strerror(errno));
-	} else if (!g_file_set_contents_full(d->statefile, text, -1,
+	if (!g_file_set_contents_full(d->statefile, text, -1,
 	    G_FILE_SET_CONTENTS_CONSISTENT, 0600, &err)) {
 		g_clear_pointer(&d->error, g_free);
 		d->error = g_strdup_printf("Cannot save state: %s", err->message);
 		g_error_free(err);
 	}
-	g_free(dir);
 }
 
 /* Update a key only if its value changed. */
@@ -617,12 +648,15 @@ state_update(Data *d, const char *key, const char *id, gboolean folder)
 	const char *current = folder ? folder_id(d) : NULL;
 	char *text;
 	gboolean changed;
+	int fd;
 
 	if (folder && !current) {
 		g_clear_pointer(&d->error, g_free);
 		d->error = g_strdup("Folder has no persistent identifier");
 	}
 	if (!d->statefile || (!current && (!key || !id)))
+		return;
+	if ((fd = state_lock(d)) < 0)
 		return;
 	file = state_load(d);
 	changed = state_set(file, "selection", key, id);
@@ -634,6 +668,7 @@ state_update(Data *d, const char *key, const char *id, gboolean folder)
 		g_free(text);
 	}
 	g_key_file_unref(file);
+	close(fd);
 }
 
 static const char *
@@ -767,6 +802,17 @@ restore_later(Mode *sw)
 		d->restore_source = g_idle_add_full(G_PRIORITY_HIGH_IDLE, restore_idle, sw, NULL);
 }
 
+static void
+visible_add(Data *d, Entry *e)
+{
+	g_ptr_array_add(d->visible, e);
+	if (e->nickname) {
+		if (!d->nicknamed)
+			d->nicknamed = g_ptr_array_new();
+		g_ptr_array_add(d->nicknamed, e);
+	}
+}
+
 /* Build the view before Rofi reloads its rows. Folder subtrees are contiguous. */
 static void
 bookmark_view(Data *d)
@@ -779,11 +825,13 @@ bookmark_view(Data *d)
 	if (!d->visible)
 		d->visible = g_ptr_array_new();
 	g_ptr_array_set_size(d->visible, 0);
+	if (d->nicknamed)
+		g_ptr_array_set_size(d->nicknamed, 0);
 	if (d->current != FOLDERS) {
 		for (i = 0; i < entries->len; i++) {
 			e = &g_array_index(entries, Entry, i);
 			if (e->url && (d->current != NICKNAMES || e->nickname))
-				g_ptr_array_add(d->visible, e);
+				visible_add(d, e);
 		}
 		return;
 	}
@@ -797,7 +845,7 @@ bookmark_view(Data *d)
 		for (i = start; i < end; i = e->url ? i + 1 : e->end) {
 			e = &g_array_index(entries, Entry, i);
 			if ((e->url != NULL) == (pass != 0))
-				g_ptr_array_add(d->visible, e);
+				visible_add(d, e);
 		}
 }
 
@@ -811,12 +859,12 @@ preprocess_input(Mode *sw, const char *input)
 	unsigned int i, n;
 
 	d->priority = 0;
-	if (d->current == HISTORY || !has_nicknames(d) || !input || !*input)
+	if (d->current == HISTORY || !d->nicknamed || !d->nicknamed->len || !input || !*input)
 		return g_strdup(input);
 	query = g_utf8_casefold(input, -1);
-	for (i = 0; i < d->visible->len; i++) {
-		e = g_ptr_array_index(d->visible, i);
-		if (e->nickname && !strcmp(e->nickname, query)) {
+	for (i = 0; i < d->nicknamed->len; i++) {
+		e = g_ptr_array_index(d->nicknamed, i);
+		if (!strcmp(e->nickname, query)) {
 			if (d->ranked_cap < d->visible->len) {
 				d->ranked = g_renew(Entry *, d->ranked, d->visible->len);
 				d->ranked_cap = d->visible->len;
@@ -949,12 +997,15 @@ list_load(Data *d)
 		g_array_set_size(list->entries, 0);
 		if (source == BOOKMARKS)
 			d->folder = ROOT;
-	} else if (source == BOOKMARKS) {
-		folder_restore(d);
 	}
 done:
-	if (source == BOOKMARKS)
+	if (source == BOOKMARKS) {
+		if (d->current == FOLDERS && !d->folder_restored && !list->error) {
+			folder_restore(d);
+			d->folder_restored = TRUE;
+		}
 		bookmark_view(d);
+	}
 }
 
 static int
@@ -1052,6 +1103,7 @@ webnav_destroy(Mode *sw)
 	restore_cancel(d);
 	g_free(d->ranked);
 	g_clear_pointer(&d->visible, g_ptr_array_unref);
+	g_clear_pointer(&d->nicknamed, g_ptr_array_unref);
 	for (i = 0; i < NLISTS; i++) {
 		g_clear_pointer(&d->lists[i].entries, g_array_unref);
 		g_free(d->lists[i].error);
@@ -1083,6 +1135,25 @@ get_entry(const Mode *sw, unsigned int index)
 	return &g_array_index(entries, Entry, index);
 }
 
+/* Rofi bypasses preprocessing for an empty query. Its unfiltered line map
+ * is the identity, so restore the original ordering at UI callback time. */
+static void
+ranking_sync(const Mode *sw)
+{
+	Data *d = sw->private_data;
+	RofiViewState *state;
+	const char *input;
+
+	if (!d->priority || !view.available)
+		return;
+	state = view.active();
+	if (state && view.mode(state) == sw) {
+		input = view.input(state);
+		if (!input || !*input)
+			d->priority = 0;
+	}
+}
+
 static unsigned int
 webnav_count(const Mode *sw)
 {
@@ -1106,11 +1177,14 @@ static char *
 print_entry(const Mode *sw, unsigned int index, int *state,
     GList **attrs, int get_value)
 {
-	Entry *e = get_entry(sw, index);
+	Entry *e;
 	const char *sep;
 	char *title, *url, *nick, *head, *out;
 
 	(void)attrs;
+	if (get_value)
+		ranking_sync(sw);
+	e = get_entry(sw, index);
 	*state |= ROW_MARKUP;
 	if (!get_value || !e)
 		return NULL;
@@ -1142,7 +1216,10 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 static char *
 completion(const Mode *sw, unsigned int index)
 {
-	Entry *e = get_entry(sw, index);
+	Entry *e;
+
+	ranking_sync(sw);
+	e = get_entry(sw, index);
 
 	if (!e)
 		return NULL;
@@ -1200,6 +1277,21 @@ browser_exec(Data *d)
 }
 
 static gboolean
+safe_url(const char *url)
+{
+	const char *scheme = url ? g_uri_peek_scheme(url) : NULL;
+	const unsigned char *p;
+
+	if (!scheme || (strcasecmp(scheme, "http") && strcasecmp(scheme, "https") &&
+	    strcasecmp(scheme, "ftp") && strcasecmp(scheme, "file")))
+		return FALSE;
+	for (p = (const unsigned char *)url; *p; p++)
+		if (*p < 32 || *p == 127)
+			return FALSE;
+	return TRUE;
+}
+
+static gboolean
 open_url(Data *d, const char *url)
 {
 	GError *error = NULL;
@@ -1207,6 +1299,11 @@ open_url(Data *d, const char *url)
 	char *argv[6] = { NULL };
 	gboolean ok;
 
+	if (!safe_url(url)) {
+		g_clear_pointer(&d->error, g_free);
+		d->error = g_strdup("Unsupported or unsafe URL scheme (use HTTP, HTTPS, FTP or file)");
+		return FALSE;
+	}
 	browser_exec(d);
 	argv[0] = d->exec;
 	if (d->browser->kind == FIREFOX) {
@@ -1249,7 +1346,10 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 	Data *d = sw->private_data;
 	Entry *e;
 
-	(void)input;
+	if (input && *input && !**input)
+		d->priority = 0;
+	else
+		ranking_sync(sw);
 	if ((retv & MENU_CUSTOM_COMMAND) && (retv & MENU_LOWER_MASK) == 2 &&
 	    !has_nicknames(d))
 		return RELOAD_DIALOG;

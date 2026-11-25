@@ -153,13 +153,14 @@ to infer the currently active browser profile.
 Titles are bold, with smaller dimmed URLs below. The plugin uses escaped Pango
 markup and Rofi's built-in matching. Browsers without native nicknames skip
 nickname ranking entirely and do not allocate a ranking array. Vivaldi and
-Firefox allocate ranking storage only upon an exact nickname match and reuse
-it thereafter. Flat bookmark views scan the bookmark array once; folder views
+Firefox keep a small index of nicknamed entries in the active view, and
+allocate ranking storage only upon an exact nickname match, reusing it thereafter. Flat bookmark views scan the bookmark array once; folder views
 visit only direct children using subtree boundaries. All data is loaded on
-first use and cached
-until Rofi exits. Clearing an exact nickname query can retain the last promoted
-row until the next nonempty query or view change because Rofi 2.1.x skips the
-preprocessing callback on empty input.
+first use and cached until Rofi exits. The saved folder location is restored
+only when Folders is first opened. Rofi 2.1.x skips preprocessing for an empty
+query; display, completion and result callbacks check the live input to restore
+original ordering after clearing a nickname query, without polling. This reset
+requires the runtime view helpers described below.
 
 Chromium-family bookmarks come from `roots.bookmark_bar.children` in `Bookmarks`
 and, where present, `AccountBookmarks`. The main Bookmarks folder is the root;
@@ -184,7 +185,12 @@ not a transactional backup; concurrent writes or unflushed visits may still
 prevent obtaining current data. Restart Rofi to reload.
 
 Browser executable discovery is deferred until a URL is opened. URLs are
-launched directly using an argument vector, not through a shell.
+launched directly using an argument vector, not through a shell. Only HTTP,
+HTTPS, FTP and file URLs are launched. Other schemes (including `javascript:`,
+`data:` and custom protocol handlers) and URLs containing raw control characters
+are rejected at launch, with an error shown in Rofi. Other scheme entries can
+still be viewed and completed/copied. This is a launch policy, not a guarantee
+that the content of an allowed URL is safe.
 Firefox receives `--profile <path> --new-tab <url>`; standard Chromium profiles
 receive `--user-data-dir=<parent>` and `--profile-directory=<name>`. Opera's
 legacy direct-profile layout uses `--user-data-dir=<profile>`.
@@ -211,8 +217,10 @@ Stable bookmark GUIDs are used when available (Chromium IDs are a fallback).
 Missing/deleted entries fall back to the first row. Returning via `..` selects
 the folder just left. State writes are atomic, use mode 0600 for new files, and
 are skipped if the value is unchanged. Folder navigation saves the current
-folder and associated selection in one atomic write. History never reads or writes selection
-state. Disabling row persistence resets views to their first visible result and
+folder and associated selection in one atomic write. A short advisory exclusive
+lock on the state directory serializes read-modify-write transactions across
+plugin instances on Linux, without additional lock files. History never reads
+or writes selection state. Disabling row persistence resets views to their first visible result and
 leaves previous row keys intact; folder location is still remembered. Re-enable
 the option to restore the previously stored rows. A nonempty search takes
 precedence over a saved row. Delete the relevant state file to reset it.
@@ -230,13 +238,22 @@ separate: existing `rofi-vivaldi` state is not migrated or deleted automatically
 Row restoration resolves Rofi 2.1.x internal view helpers at runtime and uses
 a main-loop idle callback after a reload. This avoids reliance on the private
 view structure. When the helpers are not exported, the plugin logs a warning
-and normal navigation works, but restoring/resetting rows is unavailable.
+and normal navigation works, but restoring/resetting rows and automatically
+resetting nickname order on empty input are unavailable.
 
 Normal Rofi cancellation does not reliably return the highlighted row. The
 custom Escape mapping shown above captures it before exiting. Without it,
 Escape still exits but the latest highlighted row is not saved. Native
 right-click cancel, focus-loss cancellation and forced termination do not capture
 it either. If row persistence is disabled, the Escape remapping is optional.
+
+Run the included regression suite with `make test` (requires Python 3 and the
+normal development libraries; no running browser or Rofi UI required). It uses
+small test-only Rofi interface stubs; the plugin itself builds against native
+Rofi headers. `make clean` removes the test executables. Test flags can be
+changed with `TEST_CFLAGS`; the default enables UBSan and warnings as errors.
+The GitHub Actions workflow builds against the current Arch Linux Rofi package
+and runs the regression suite on pushes and pull requests.
 
 The code was tested with a standalone C harness using real GLib, GIO, GModule,
 json-c and SQLite runtime libraries and simulated Rofi mode/view callbacks.
@@ -250,3 +267,10 @@ were unavailable, so the full plugin build, live browser integration and UI
 restoration remain unverified.
 
 Optimization regression checks covered all seven browsers, lazy nickname ranking, folder order against the original full-scan implementation (including empty and nested folders), history limits on normal and locked databases, one state-file write per folder transition, disabled row persistence and deferred executable lookup with mock launches. Standalone harness tests passed with warnings as errors and UBSan; native Rofi and actual browser UI testing remain unverified. No runtime benchmarks were performed.
+
+The reliability update adds regression checks for nickname indexing and clearing
+search input, deferred folder restoration, blocked launch schemes, and 120
+concurrent state updates from four processes. All passed locally with the
+standalone harness and real runtime libraries (temporary GLib declaration
+shims were necessary in the local environment). Native compilation and the
+GitHub Actions workflow have not been run here.

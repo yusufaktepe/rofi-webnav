@@ -1,1 +1,5 @@
-webnav.so
+/webnav.so
+/tests/test
+/tests/opt-test
+/tests/launchtest
+/tests/state-test

@@ -20,6 +20,23 @@ uninstall:
 	rm -f "$(DESTDIR)$(PLUGIN_DIR)/webnav.so"
 
 clean:
-	rm -f webnav.so
+	rm -f webnav.so $(TEST_BINS)
 
 .PHONY: all install uninstall clean
+
+TEST_PACKAGES = glib-2.0 gio-2.0 gmodule-2.0 json-c sqlite3
+TEST_BINS = tests/test tests/opt-test tests/launchtest tests/state-test
+TEST_CFLAGS ?= -O2 -g -Werror -fsanitize=undefined
+
+$(TEST_BINS): %: %.c webnav.c tests/include/rofi/mode.h tests/include/rofi/mode-private.h tests/include/rofi/helper.h
+	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -std=c11 -Wall -Wextra -rdynamic \
+		-Itests/include $$($(PKG_CONFIG) --cflags $(TEST_PACKAGES)) \
+		-o $@ $< $(LDFLAGS) $(if $(filter tests/opt-test,$@),-Wl$(comma)--wrap=g_file_set_contents_full) \
+		$$($(PKG_CONFIG) --libs $(TEST_PACKAGES))
+
+comma := ,
+
+test: $(TEST_BINS)
+	python3 tests/run.py
+
+.PHONY: test
