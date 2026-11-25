@@ -802,6 +802,32 @@ restore_later(Mode *sw)
 		d->restore_source = g_idle_add_full(G_PRIORITY_HIGH_IDLE, restore_idle, sw, NULL);
 }
 
+/* Rofi retains the highlighted row across refiltering. Select the exact
+ * nickname after the new line map has been built, not during preprocessing. */
+static gboolean
+nickname_select_idle(gpointer ptr)
+{
+	Mode *sw = ptr;
+	Data *d = sw->private_data;
+	RofiViewState *state = view.active();
+	const char *input;
+	char *query;
+
+	d->restore_source = 0;
+	if (!d->priority || !state || view.mode(state) != sw)
+		return G_SOURCE_REMOVE;
+	input = view.input(state);
+	if (!input || !*input)
+		return G_SOURCE_REMOVE;
+	query = g_utf8_casefold(input, -1);
+	if (!strcmp(d->ranked[0]->nickname, query)) {
+		view.select(state, 0);
+		view.redraw();
+	}
+	g_free(query);
+	return G_SOURCE_REMOVE;
+}
+
 static void
 visible_add(Data *d, Entry *e)
 {
@@ -878,6 +904,11 @@ preprocess_input(Mode *sw, const char *input)
 			e = g_ptr_array_index(d->visible, i);
 			if (!e->nickname || strcmp(e->nickname, query))
 				d->ranked[n++] = e;
+		}
+		if (view.available) {
+			restore_cancel(d);
+			d->restore_source = g_idle_add_full(G_PRIORITY_HIGH_IDLE,
+			    nickname_select_idle, sw, NULL);
 		}
 	}
 	g_free(query);

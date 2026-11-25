@@ -145,7 +145,9 @@ to infer the currently active browser profile.
   The last visited folder is restored across sessions.
 - **Nicknames:** Only bookmarks with native nicknames/keywords. Exact matches
   (Unicode case-insensitive) rank first in all bookmark-based views, with other
-  matches remaining visible. Original nickname capitalization appears beside
+  matches remaining visible. An exact nickname also selects its first ranked
+  entry after filtering, overriding the saved row. Manual navigation remains
+  available afterward. Original nickname capitalization appears beside
   the title. Firefox's ordinary URL keywords are supported; POST-data and `%s`
   template keywords are not treated as navigable nicknames. If several ordinary
   keywords point to the same Firefox URL, the alphabetically first is shown.
@@ -239,7 +241,8 @@ Row restoration resolves Rofi 2.1.x internal view helpers at runtime and uses
 a main-loop idle callback after a reload. This avoids reliance on the private
 view structure. When the helpers are not exported, the plugin logs a warning
 and normal navigation works, but restoring/resetting rows and automatically
-resetting nickname order on empty input are unavailable.
+resetting nickname order on empty input and automatically selecting exact
+nickname matches are unavailable.
 
 Normal Rofi cancellation does not reliably return the highlighted row. The
 custom Escape mapping shown above captures it before exiting. Without it,

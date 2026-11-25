@@ -47,6 +47,32 @@ int main(int argc,char **argv) {
  action(&m,MENU_CUSTOM_COMMAND,1);expect(&m,HISTORY,2);assert(active.selected==G_MAXUINT);assert(!strcmp(get_entry(&m,0)->url,"https://new.test"));
  assert(g_file_get_contents(d->statefile,&before,NULL,NULL));action(&m,MENU_CUSTOM_COMMAND|3,1);assert(g_file_get_contents(d->statefile,&after,NULL,NULL));assert(!strcmp(before,after));g_free(before);g_free(after);
  webnav_destroy(&m);start(&m,"folders");d=m.private_data;assert(d->folder==folder);assert(active.selected==1);g_free(fid);
- webnav_destroy(&m);start(&m,"nicknames");assert(((Data*)m.private_data)->current==(unsigned)(nick?NICKNAMES:BOOKMARKS));webnav_destroy(&m);
+ webnav_destroy(&m);start(&m,"nicknames");d=m.private_data;assert(d->current==(unsigned)(nick?NICKNAMES:BOOKMARKS));
+ if(ff) {
+  /* A saved nonzero row must not win over an exact nickname. */
+  selection_save(d,get_entry(&m,1));webnav_destroy(&m);start(&m,"nicknames");d=m.private_data;
+  assert(active.selected==1);
+  active.input="AA";g_free(preprocess_input(&m,active.input));
+  assert(active.selected==1 && d->priority==1);idle();
+  assert(active.selected==0 && !strcmp(get_entry(&m,0)->id,"guid:a"));
+  /* Manual navigation after the one-shot callback remains possible. */
+  active.selected=1;idle();assert(active.selected==1);
+  active.input="cc";g_free(preprocess_input(&m,active.input));idle();
+  assert(active.selected==0 && !strcmp(get_entry(&m,0)->id,"guid:c"));
+  /* Ignore stale requests when input is replaced or cleared before idle. */
+  active.selected=1;active.input="aa";g_free(preprocess_input(&m,active.input));
+  active.input="cc";idle();assert(active.selected==1);
+  active.input="aa";g_free(preprocess_input(&m,active.input));
+  active.input="a";g_free(preprocess_input(&m,active.input));idle();assert(active.selected==1);
+  active.input="aa";g_free(preprocess_input(&m,active.input));active.input="";idle();
+  assert(active.selected==1);ranking_sync(&m);assert(!d->priority);
+  /* Exact matches take priority in the flat Bookmarks view too. */
+  action(&m,MENU_CUSTOM_COMMAND|2,1);active.selected=2;
+  active.input="cc";g_free(preprocess_input(&m,active.input));idle();
+  assert(active.selected==0 && !strcmp(get_entry(&m,0)->id,"guid:c"));
+  /* Pending selection is cancelled when the mode closes. */
+  active.input="aa";g_free(preprocess_input(&m,active.input));assert(d->restore_source);
+ }
+ webnav_destroy(&m);idle();
  puts(argv[1]);return 0;
 }
