@@ -235,6 +235,24 @@ The plugin is now `webnav.so` and its mode is `webnav`. Use the new
 uninstalled separately if desired. The new state namespace is intentionally
 separate: existing `rofi-vivaldi` state is not migrated or deleted automatically.
 
+## Source layout
+
+The plugin is built from five C modules and a small shared header:
+
+| File | Responsibility |
+| --- | --- |
+| `webnav.c` | Rofi mode callbacks, views, nickname ranking and navigation |
+| `webnav.h` | Shared types and internal module interfaces |
+| `browser.c` | Configuration, browser/profile detection and URL launching |
+| `bookmarks.c` | Entry creation and Chromium/Firefox bookmark parsing |
+| `database.c` | History queries and locked SQLite database snapshots |
+| `state.c` | Atomic, locked updates and restoration of persistent selections |
+
+Each module compiles into an object file and all objects link into one
+`webnav.so`. Incremental builds recompile changed modules; changes to
+`webnav.h` rebuild all modules. There are no additional runtime dependencies,
+configuration changes or changes to the persistent state format.
+
 ## Rofi compatibility and testing
 
 Row restoration resolves Rofi 2.1.x internal view helpers at runtime and uses
@@ -252,8 +270,11 @@ it either. If row persistence is disabled, the Escape remapping is optional.
 
 Run the included regression suite with `make test` (requires Python 3 and the
 normal development libraries; no running browser or Rofi UI required). It uses
-small test-only Rofi interface stubs; the plugin itself builds against native
-Rofi headers. `make clean` removes the test executables. Test flags can be
+small test-only Rofi interface stubs and shared UI mocks in `tests/common.h`.
+The UI tests include the Rofi-facing translation unit to exercise private
+callbacks; the four backend modules compile and link separately. The plugin
+itself builds against native Rofi headers. `make clean` removes the object
+files and test executables. Test flags can be
 changed with `TEST_CFLAGS`; the default enables UBSan and warnings as errors.
 The GitHub Actions workflow builds against the current Arch Linux Rofi package
 and runs the regression suite on pushes and pull requests.
@@ -277,3 +298,10 @@ concurrent state updates from four processes. All passed locally with the
 standalone harness and real runtime libraries (temporary GLib declaration
 shims were necessary in the local environment). Native compilation and the
 GitHub Actions workflow have not been run here.
+
+The modular refactor passed the existing regression suite, including the
+exact-nickname selection fix, concurrent state updates and supported URL
+launches. Separate compilation and linkage were verified with temporary
+compatibility declarations and real GLib/GIO/GModule, json-c and SQLite
+runtime libraries. Native Rofi compilation, the GitHub Actions run and live
+UI testing remain unverified.

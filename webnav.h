@@ -1,0 +1,68 @@
+#ifndef WEBNAV_H
+#define WEBNAV_H
+
+#include <glib.h>
+#include <sqlite3.h>
+
+typedef enum { BOOKMARKS, HISTORY, NLISTS, FOLDERS = NLISTS, NICKNAMES } View;
+typedef enum { VIVALDI, CHROMIUM, FIREFOX } BrowserKind;
+
+#define ROOT G_MAXUINT
+
+typedef struct {
+	const char *name, *dir, *exec, *alternate;
+	BrowserKind kind;
+} Browser;
+
+typedef struct {
+	char *url;
+	char *text;
+	char *nickname, *id;
+	unsigned int parent, end; /* Exclusive end of a folder subtree. */
+	size_t displaylen; /* Length of title and URL, before nickname. */
+} Entry;
+
+typedef struct {
+	GArray *entries;
+	char *error;
+} List;
+
+typedef struct {
+	List lists[NLISTS];
+	GPtrArray *visible; /* Borrows entries from the bookmark array. */
+	GPtrArray *nicknamed; /* Only nicknamed entries in the current view. */
+	Entry **ranked;
+	unsigned int priority, ranked_cap, folder;
+	View current;
+	sqlite3_int64 history_limit;
+	guint restore_source;
+	gboolean remember_row, folder_restored;
+	const Browser *browser;
+	char *profile, *exec, *statefile, *profile_error, *error;
+} Data;
+
+/* browser.c */
+void config_init(Data *d);
+gboolean has_nicknames(const Data *d);
+gboolean open_url(Data *d, const char *url);
+
+/* bookmarks.c */
+void entry_free(gpointer ptr);
+Entry *entry_add(GArray *entries, const char *title, const char *url,
+    const char *nickname, unsigned int parent);
+char *bookmarks_load(Data *d, GArray *entries);
+
+/* database.c */
+typedef int (*DbReader)(GArray *, sqlite3 *, sqlite3_int64);
+char *database_load(GArray *entries, const char *path, DbReader reader,
+    sqlite3_int64 limit);
+char *history_load(Data *d, GArray *entries);
+
+/* state.c */
+void folder_restore(Data *d);
+const char *selection_key(Data *d);
+void state_update(Data *d, const char *key, const char *id, gboolean folder);
+void selection_save(Data *d, const Entry *e);
+unsigned int selection_restore(Data *d);
+
+#endif

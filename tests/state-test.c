@@ -2,14 +2,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <sys/wait.h>
-#include "../webnav.c"
-
-int helper_token_match(rofi_int_matcher **tokens, const char *text)
-{
-	(void)tokens;
-	(void)text;
-	return 0;
-}
+#include <string.h>
+#include <unistd.h>
+#include "state-read.h"
 
 int main(int argc, char **argv)
 {

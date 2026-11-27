@@ -1,18 +1,5 @@
-#define _POSIX_C_SOURCE 200809L
-#include <assert.h>
-#include <stdio.h>
-#include "../webnav.c"
-struct RofiViewState {Mode *sw; unsigned int selected; const char *input;};
-static RofiViewState active;
-RofiViewState *rofi_view_get_active(void) {return &active;}
-Mode *rofi_view_get_mode(RofiViewState *s) {return s->sw;}
-const char *rofi_view_get_user_input(const RofiViewState *s) {return s->input;}
-void rofi_view_set_selected_line(RofiViewState *s,unsigned int i) {s->selected=i;}
-void rofi_view_queue_redraw(void) {}
-int helper_token_match(rofi_int_matcher **t,const char *s) {(void)t;(void)s;return 0;}
-static void idle(void) {while(g_main_context_iteration(NULL,FALSE));}
-static ModeMode action(Mode *m,int key,unsigned row) {ModeMode r=webnav_result(m,key,NULL,row);active.selected=42;active.input="";idle();return r;}
-static void start(Mode *m,const char *v) {assert(!setenv("ROFI_WEBNAV_MODE",v,1));active.sw=m;active.input="";active.selected=42;assert(webnav_init(m));assert(view.available);idle();}
+#include "common.h"
+
 static unsigned writes;
 gboolean __real_g_file_set_contents_full(const char*,const char*,gssize,GFileSetContentsFlags,int,GError**);
 gboolean __wrap_g_file_set_contents_full(const char *p,const char *s,gssize len,GFileSetContentsFlags f,int m,GError **err) {writes++;return __real_g_file_set_contents_full(p,s,len,f,m,err);}

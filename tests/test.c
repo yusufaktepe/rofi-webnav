@@ -1,29 +1,5 @@
-#define _POSIX_C_SOURCE 200809L
-#include <assert.h>
-#include <stdio.h>
-#include "../webnav.c"
-struct RofiViewState {Mode *sw; unsigned int selected; const char *input;};
-static RofiViewState active;
-RofiViewState *rofi_view_get_active(void) {return &active;}
-Mode *rofi_view_get_mode(RofiViewState *s) {return s->sw;}
-const char *rofi_view_get_user_input(const RofiViewState *s) {return s->input;}
-void rofi_view_set_selected_line(RofiViewState *s,unsigned int i) {s->selected=i;}
-void rofi_view_queue_redraw(void) {}
-int helper_token_match(rofi_int_matcher **t,const char *s) {(void)t;(void)s;return 0;}
-static void idle(void) {while(g_main_context_iteration(NULL,FALSE));}
-static ModeMode action(Mode *m,int key,unsigned row) {ModeMode r=webnav_result(m,key,NULL,row);active.selected=42;active.input="";idle();return r;}
-static void expect(Mode *m,int viewnum,unsigned count) { Data *d=m->private_data;assert(d->current==(unsigned)viewnum);if(d->lists[d->current==HISTORY?HISTORY:BOOKMARKS].error)fprintf(stderr,"%s\n",d->lists[d->current==HISTORY?HISTORY:BOOKMARKS].error);assert(!d->lists[d->current==HISTORY?HISTORY:BOOKMARKS].error);assert(webnav_count(m)==count);
- if (!has_nicknames(d)) {
-  assert(!d->ranked && !d->priority);
-  Entry *first=count?get_entry(m,0):NULL;
-  char *query=preprocess_input(m,"AA");
-  assert(!strcmp(query,"AA") && !d->ranked && !d->priority);
-  g_free(query);
-  if(count) assert(get_entry(m,0)==first);
- }
- else if (viewnum!=HISTORY && count) assert(!d->priority);
- }
-static void start(Mode *m,const char *v) {assert(!setenv("ROFI_WEBNAV_MODE",v,1));active.sw=m;active.input="";active.selected=42;assert(webnav_init(m));assert(view.available);idle();}
+#include "common.h"
+
 int main(int argc,char **argv) {
  assert(argc==2);Mode m=mode;Data *d;char *msg,*id,*before,*after;int ff=!strcmp(argv[1],"firefox"),vi=!strcmp(argv[1],"vivaldi"),nick=ff||vi;
  if(!strcmp(argv[1],"bad")) {start(&m,"folders");d=m.private_data;assert(d->profile_error && !webnav_count(&m));webnav_destroy(&m);return 0;}
@@ -47,7 +23,7 @@ int main(int argc,char **argv) {
  action(&m,MENU_CUSTOM_COMMAND,1);expect(&m,HISTORY,2);assert(active.selected==G_MAXUINT);assert(!strcmp(get_entry(&m,0)->url,"https://new.test"));
  assert(g_file_get_contents(d->statefile,&before,NULL,NULL));action(&m,MENU_CUSTOM_COMMAND|3,1);assert(g_file_get_contents(d->statefile,&after,NULL,NULL));assert(!strcmp(before,after));g_free(before);g_free(after);
  webnav_destroy(&m);start(&m,"folders");d=m.private_data;assert(d->folder==folder);assert(active.selected==1);g_free(fid);
- webnav_destroy(&m);start(&m,"nicknames");d=m.private_data;assert(d->current==(unsigned)(nick?NICKNAMES:BOOKMARKS));
+ webnav_destroy(&m);start(&m,"nicknames");d=m.private_data;assert(d->current==(nick?NICKNAMES:BOOKMARKS));
  if(ff) {
   /* A saved nonzero row must not win over an exact nickname. */
   selection_save(d,get_entry(&m,1));webnav_destroy(&m);start(&m,"nicknames");d=m.private_data;
