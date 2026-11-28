@@ -475,6 +475,35 @@ completion(const Mode *sw, unsigned int index)
 	return g_strndup(e->text, strchr(e->text, '\n') - e->text);
 }
 
+/* View order is independent of the enum's bookmark/history source indices. */
+static View
+adjacent_view(const Data *d, int direction)
+{
+	static const View order[] = { BOOKMARKS, HISTORY, FOLDERS, NICKNAMES, SEARCH };
+	int i;
+
+	for (i = 0; i < (int)G_N_ELEMENTS(order); i++)
+		if (order[i] == d->current)
+			break;
+	do {
+		i = (i + direction + (int)G_N_ELEMENTS(order)) % (int)G_N_ELEMENTS(order);
+	} while (order[i] == NICKNAMES && !has_nicknames(d));
+	return order[i];
+}
+
+static const char *
+view_name(View v)
+{
+	switch (v) {
+	case BOOKMARKS: return "Bookmarks";
+	case HISTORY: return "History";
+	case FOLDERS: return "Folders";
+	case NICKNAMES: return "Nicknames";
+	case SEARCH: return "Search";
+	default: return "";
+	}
+}
+
 static char *
 message(const Mode *sw)
 {
@@ -482,7 +511,6 @@ message(const Mode *sw)
 	List *list = &d->lists[d->current == HISTORY ? HISTORY : BOOKMARKS];
 	const char *error = d->error ? d->error : d->current == SEARCH ? NULL : list->error;
 	char *head, *escaped, *out;
-	const char *hint;
 	const char *path = d->current == HISTORY ? "History" : "Bookmarks";
 
 	if (d->current == SEARCH) {
@@ -496,14 +524,10 @@ message(const Mode *sw)
 		path = d->folder == ROOT ? "Bookmarks"
 		    : strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
 	escaped = g_markup_escape_text(path, -1);
-	hint = !has_nicknames(d) ? "" : d->current == NICKNAMES
-	    ? "  |  Alt+n: Bookmarks" : "  |  Alt+n: Nicknames";
-	head = g_strdup_printf("<b>%s</b> (%u)  |  Alt+f: %s  |  Alt+t: %s%s  |  Alt+s: %s",
+	head = g_strdup_printf("<b>%s</b> (%u)  |  Shift+Left: %s  |  Shift+Right: %s",
 	    escaped, webnav_count(sw) -
 	    (d->current == FOLDERS && d->folder != ROOT),
-	    d->current == FOLDERS ? "Bookmarks" : "Folders",
-	    d->current == HISTORY ? "Bookmarks" : "History", hint,
-	    d->current == SEARCH ? "Bookmarks" : "Search");
+	    view_name(adjacent_view(d, -1)), view_name(adjacent_view(d, 1)));
 	g_free(escaped);
 	if (!error)
 		return head;
@@ -524,39 +548,45 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		d->priority = 0;
 	else
 		ranking_sync(sw);
-	if ((retv & MENU_CUSTOM_COMMAND) && (retv & MENU_LOWER_MASK) == 2 &&
-	    !has_nicknames(d))
-		return RELOAD_DIALOG;
 	restore_cancel(d);
 	g_clear_pointer(&d->error, g_free);
 	if (retv & MENU_CUSTOM_COMMAND) {
-		if (d->current != HISTORY && d->current != SEARCH && (retv & MENU_LOWER_MASK) <= 4)
-			selection_save(d, get_entry(sw, index));
-		switch (retv & MENU_LOWER_MASK) {
-		case 0: {
-			gboolean from_search = d->current == SEARCH;
+		View previous = d->current, next;
 
-			d->priority = 0;
-			d->current = d->current == HISTORY ? BOOKMARKS : HISTORY;
-			view_load(sw);
-			return from_search ? RESET_DIALOG : RELOAD_DIALOG;
-		}
-		case 1:
-			d->current = d->current == FOLDERS ? BOOKMARKS : FOLDERS;
-			view_load(sw);
-			return RESET_DIALOG;
-		case 2:
-			d->current = d->current == NICKNAMES ? BOOKMARKS : NICKNAMES;
-			view_load(sw);
-			return RESET_DIALOG;
+		switch (retv & MENU_LOWER_MASK) {
+		case 0: /* Alt+t */
+			next = previous == HISTORY ? BOOKMARKS : HISTORY;
+			break;
+		case 1: /* Alt+f */
+			next = previous == FOLDERS ? BOOKMARKS : FOLDERS;
+			break;
+		case 2: /* Alt+n */
+			if (!has_nicknames(d))
+				return RELOAD_DIALOG;
+			next = previous == NICKNAMES ? BOOKMARKS : NICKNAMES;
+			break;
 		case 3: /* Escape, with the actual highlighted row. */
+			selection_save(d, get_entry(sw, index));
 			return MODE_EXIT;
-		case 4:
-			d->current = d->current == SEARCH ? BOOKMARKS : SEARCH;
-			view_load(sw);
-			return RESET_DIALOG;
+		case 4: /* Alt+s */
+			next = previous == SEARCH ? BOOKMARKS : SEARCH;
+			break;
+		case 5: /* Shift+Left */
+			next = adjacent_view(d, -1);
+			break;
+		case 6: /* Shift+Right */
+			next = adjacent_view(d, 1);
+			break;
+		default:
+			return RELOAD_DIALOG;
 		}
-		return RELOAD_DIALOG;
+		selection_save(d, get_entry(sw, index));
+		d->priority = 0;
+		d->current = next;
+		view_load(sw);
+		/* Preserve the filter only between the two flat data views. */
+		return (previous == BOOKMARKS && next == HISTORY) ||
+		    (previous == HISTORY && next == BOOKMARKS) ? RELOAD_DIALOG : RESET_DIALOG;
 	}
 	if (retv & MENU_NEXT)
 		return NEXT_DIALOG;

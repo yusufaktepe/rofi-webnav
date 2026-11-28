@@ -17,7 +17,7 @@ folders, nicknames and live Google search suggestions on Linux. No browser exten
 
 `$XDG_CONFIG_HOME` defaults to `~/.config`. All browsers support Bookmarks,
 History, Folders and Google Search. Nicknames is available for Vivaldi and Firefox; other
-browsers hide its shortcut hint. The plugin reads one browser/profile per
+browsers skip Nicknames when cycling views. The plugin reads one browser/profile per
 launch, not an aggregate of multiple browsers. Use `ROFI_WEBNAV_PROFILE` for
 non-default profiles or nonstandard installations.
 
@@ -38,12 +38,16 @@ installing, pass `-plugin-path "$PWD"` from the source directory.
 
 ```sh
 ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 \
+    -kb-mode-previous Control+ISO_Left_Tab \
+    -kb-mode-next Control+Tab \
     -kb-custom-1 Alt+t \
     -kb-custom-2 Alt+f \
     -kb-custom-3 Alt+n \
     -kb-custom-5 Alt+s \
-    -kb-screenshot Alt+Shift+s \
+    -kb-custom-6 Shift+Left \
+    -kb-custom-7 Shift+Right \
     -kb-move-word-forward Control+Right \
+    -kb-screenshot Alt+Shift+s \
     -kb-cancel MouseSecondary \
     -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
@@ -55,17 +59,25 @@ Replace `firefox` with a supported browser. If unset, Vivaldi is selected.
 
 | Key | Action |
 | --- | --- |
-| `Alt+t` | History; from History, return to flat Bookmarks. Retains search text, except when leaving Google Search. |
-| `Alt+f` | Folder browser; from Folders, return to flat Bookmarks. Clears search. |
-| `Alt+n` | Nicknames; from Nicknames, return to flat Bookmarks. Clears search. Vivaldi/Firefox only. |
-| `Alt+s` | Google Search; from Search, return to flat Bookmarks. Clears input. |
+| `Shift+Left` | Previous Webnav view (wraps around). |
+| `Shift+Right` | Next Webnav view (wraps around). |
+| `Alt+t` | Toggle History / Bookmarks. |
+| `Alt+f` | Toggle Folders / Bookmarks. |
+| `Alt+n` | Toggle Nicknames / Bookmarks (Vivaldi and Firefox only). |
+| `Alt+s` | Toggle Google Search / Bookmarks. |
 | `Enter` | Open the selected URL, enter a folder, or search the selected Google suggestion. |
 | `Control+Enter` | In Search, search the typed query directly (Rofi's custom-input action). |
 | `Escape` | Save the selected row when enabled and close Rofi. |
 
-Rofi normally binds `Alt+f` to moving forward one word. The launch command
-moves that action to `Control+Right`. Rofi also normally binds `Alt+s` to its screenshot action, so the launch command moves screenshots to `Alt+Shift+s`. The custom Escape binding is required to
-capture the actual highlighted row when closing (see compatibility below).
+View order: Bookmarks → History → Folders → Nicknames → Search → Bookmarks.
+Nicknames is skipped on unsupported browsers. The current filter is retained
+when switching directly between Bookmarks and History; other transitions clear
+it. Selected rows are saved and restored as before.
+
+Rofi normally uses Shift+Left/Right to switch its own modes. The launch command
+removes these keys from the mode bindings, retaining Control+Tab and
+Control+Shift+Tab for Rofi mode switching. Alt+f and Alt+s also require moving the default word-forward and screenshot bindings as shown above. The custom Escape binding captures
+the actual highlighted row when closing (see compatibility below).
 
 Alternatively, add these to an existing Rofi `configuration` block:
 
@@ -73,12 +85,16 @@ Alternatively, add these to an existing Rofi `configuration` block:
 configuration {
     sort: false;
     element-height: 2;
+    kb-mode-previous: "Control+ISO_Left_Tab";
+    kb-mode-next: "Control+Tab";
     kb-custom-1: "Alt+t";
     kb-custom-2: "Alt+f";
     kb-custom-3: "Alt+n";
     kb-custom-5: "Alt+s";
-    kb-screenshot: "Alt+Shift+s";
+    kb-custom-6: "Shift+Left";
+    kb-custom-7: "Shift+Right";
     kb-move-word-forward: "Control+Right";
+    kb-screenshot: "Alt+Shift+s";
     kb-cancel: "MouseSecondary";
     kb-custom-4: "Escape,Control+g,Control+bracketleft";
 }
@@ -94,7 +110,7 @@ ROFI_WEBNAV_BROWSER=brave rofi -modes webnav -show webnav
 Example i3 binding with an explicit browser and all options:
 
 ```i3
-bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-custom-5 Alt+s -kb-screenshot Alt+Shift+s -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
+bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 -kb-mode-previous Control+ISO_Left_Tab -kb-mode-next Control+Tab -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-custom-5 Alt+s -kb-custom-6 Shift+Left -kb-custom-7 Shift+Right -kb-move-word-forward Control+Right -kb-screenshot Alt+Shift+s -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
 
 ## Configuration
@@ -211,8 +227,8 @@ legacy direct-profile layout uses `--user-data-dir=<profile>`.
 
 ## Google Search
 
-Open directly with `ROFI_WEBNAV_MODE=search`, or bind `Alt+s` using custom key
-5 as above. The recommended Rofi options are `-no-sort -no-auto-select`,
+Open directly with `ROFI_WEBNAV_MODE=search`, or cycle to Search using
+Shift+Left/Right or Alt+s as above. The recommended Rofi options are `-no-sort -no-auto-select`,
 which preserve Google's ordering and avoid accepting a row automatically.
 The `search.c` module uses libcurl's multi interface and GLib's main loop,
 with a 180 ms debounce, a 25 ms transfer tick only while a request is active,
@@ -270,7 +286,7 @@ separate: existing `rofi-vivaldi` state is not migrated or deleted automatically
 
 ## Source layout
 
-The plugin is built from five C modules and a small shared header:
+The plugin is built from six C modules and a small shared header:
 
 | File | Responsibility |
 | --- | --- |
@@ -340,3 +356,5 @@ runtime libraries. Native Rofi compilation, the GitHub Actions run and live
 UI testing remain unverified.
 
 The Google Search update passed all existing browser and state regression tests, plus suggestion parsing, duplicate/markup handling, encoded UTF-8 query launches, query replacement and clearing, view switching, debounce cancellation, and a nonblocking libcurl transfer against a local HTTP fixture. No request to Google was made in the test suite. Native Rofi compilation, live autocomplete against Google, and UI integration remain unverified.
+
+The view-cycling update adds Shift+Left/Right using `kb-custom-6` and `kb-custom-7`, preserving the original direct Alt shortcuts. The regression suite verifies forward and reverse cycling, wraparound and automatic Nicknames skipping for all seven browsers, plus Search cancellation and existing row persistence. Native Rofi keyboard/UI testing remains unverified.

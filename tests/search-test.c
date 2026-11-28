@@ -120,12 +120,16 @@ main(void)
 	}
 	type(&m, "before switch");
 	assert(s->source);
-	assert(action(&m, MENU_CUSTOM_COMMAND | 4, 0) == RESET_DIALOG);
+	assert(action(&m, MENU_CUSTOM_COMMAND | 6, 0) == RESET_DIALOG);
 	assert(d->current == BOOKMARKS && !d->search && d->lists[BOOKMARKS].entries);
-	assert(action(&m, MENU_CUSTOM_COMMAND | 4, 0) == RESET_DIALOG);
+	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
 	assert(d->current == SEARCH && d->search && !webnav_count(&m));
-	assert(action(&m, MENU_CUSTOM_COMMAND, 0) == RESET_DIALOG);
-	assert(d->current == HISTORY && !d->search);
+	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
+	assert(d->current == NICKNAMES && !d->search);
+	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
+	assert(d->current == FOLDERS);
+	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
+	assert(d->current == HISTORY);
 	webnav_destroy(&m);
 	puts("Google Search regression: PASS");
 	return 0;
