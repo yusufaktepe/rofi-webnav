@@ -169,7 +169,9 @@ config_init(Data *d)
 		g_free(key);
 	}
 	mode = g_getenv("ROFI_WEBNAV_MODE");
-	if (g_strcmp0(mode, "history") == 0)
+	if (g_strcmp0(mode, "search") == 0)
+		d->current = SEARCH;
+	else if (g_strcmp0(mode, "history") == 0)
 		d->current = HISTORY;
 	else if (has_nicknames(d) && g_strcmp0(mode, "nicknames") == 0)
 		d->current = NICKNAMES;

@@ -19,6 +19,7 @@ struct RofiViewState {
 };
 
 static RofiViewState active;
+static unsigned int reloads;
 
 RofiViewState *
 rofi_view_get_active(void)
@@ -47,6 +48,12 @@ rofi_view_set_selected_line(RofiViewState *s, unsigned int i)
 void
 rofi_view_queue_redraw(void)
 {
+}
+
+void
+rofi_view_reload(void)
+{
+	reloads++;
 }
 
 int

@@ -4,7 +4,7 @@
 #include <glib.h>
 #include <sqlite3.h>
 
-typedef enum { BOOKMARKS, HISTORY, NLISTS, FOLDERS = NLISTS, NICKNAMES } View;
+typedef enum { BOOKMARKS, HISTORY, NLISTS, FOLDERS = NLISTS, NICKNAMES, SEARCH } View;
 typedef enum { VIVALDI, CHROMIUM, FIREFOX } BrowserKind;
 
 #define ROOT G_MAXUINT
@@ -27,8 +27,11 @@ typedef struct {
 	char *error;
 } List;
 
+typedef struct Search Search;
+
 typedef struct {
 	List lists[NLISTS];
+	Search *search;
 	GPtrArray *visible; /* Borrows entries from the bookmark array. */
 	GPtrArray *nicknamed; /* Only nicknamed entries in the current view. */
 	Entry **ranked;
@@ -64,5 +67,14 @@ const char *selection_key(Data *d);
 void state_update(Data *d, const char *key, const char *id, gboolean folder);
 void selection_save(Data *d, const Entry *e);
 unsigned int selection_restore(Data *d);
+
+/* search.c */
+Search *search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data);
+void search_free(Search *s);
+void search_update(Search *s, const char *input);
+unsigned int search_count(const Search *s);
+const char *search_row(const Search *s, unsigned int index);
+const char *search_choice(const Search *s, const char *input, unsigned int index);
+char *search_url(const char *query);
 
 #endif

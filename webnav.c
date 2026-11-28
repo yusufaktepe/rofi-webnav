@@ -21,6 +21,7 @@ static struct {
 	const char *(*input)(const RofiViewState *);
 	void (*select)(RofiViewState *, unsigned int);
 	void (*redraw)(void);
+	void (*reload)(void);
 	gboolean available;
 } view;
 
@@ -30,6 +31,7 @@ view_helpers_init(void)
 	GModule *module = g_module_open(NULL, G_MODULE_BIND_LAZY);
 
 	view.available = FALSE;
+	view.reload = NULL;
 	if (module) {
 		view.available =
 		    g_module_symbol(module, "rofi_view_get_active", (gpointer *)&view.active) &&
@@ -37,10 +39,43 @@ view_helpers_init(void)
 		    g_module_symbol(module, "rofi_view_get_user_input", (gpointer *)&view.input) &&
 		    g_module_symbol(module, "rofi_view_set_selected_line", (gpointer *)&view.select) &&
 		    g_module_symbol(module, "rofi_view_queue_redraw", (gpointer *)&view.redraw);
+		g_module_symbol(module, "rofi_view_reload", (gpointer *)&view.reload);
 		g_module_close(module);
 	}
 	if (!view.available)
 		g_warning("rofi-webnav: selection restoration unavailable in this Rofi build");
+}
+
+static const char *
+search_input(gpointer ptr)
+{
+	Mode *sw = ptr;
+	Data *d = sw->private_data;
+	RofiViewState *state;
+
+	if (!d || d->current != SEARCH || !view.available || !view.reload)
+		return NULL;
+	state = view.active();
+	return state && view.mode(state) == sw ? view.input(state) : NULL;
+}
+
+static void
+search_reload(gpointer ptr)
+{
+	if (view.reload && search_input(ptr))
+		view.reload();
+}
+
+static void
+search_sync(const Mode *sw)
+{
+	Data *d = sw->private_data;
+	const char *input;
+
+	/* Rofi does not call preprocessing when input becomes empty. */
+	if (d->current == SEARCH && d->search &&
+	    (input = search_input((gpointer)sw)) && !*input)
+		search_update(d->search, "");
 }
 
 static gboolean
@@ -54,7 +89,7 @@ restore_idle(gpointer ptr)
 	d->restore_source = 0;
 	if (!state || view.mode(state) != sw)
 		return G_SOURCE_REMOVE;
-	if (d->current == HISTORY || !d->remember_row) {
+	if (d->current == SEARCH || d->current == HISTORY || !d->remember_row) {
 		/* No saved selection: Rofi maps this sentinel to the first visible row. */
 		view.select(state, G_MAXUINT);
 		view.redraw();
@@ -170,6 +205,10 @@ preprocess_input(Mode *sw, const char *input)
 	unsigned int i, n;
 
 	d->priority = 0;
+	if (d->current == SEARCH) {
+		search_update(d->search, input);
+		return g_strdup(input);
+	}
 	if (d->current == HISTORY || !d->nicknamed || !d->nicknamed->len || !input || !*input)
 		return g_strdup(input);
 	query = g_utf8_casefold(input, -1);
@@ -235,6 +274,22 @@ done:
 	}
 }
 
+static void
+view_load(Mode *sw)
+{
+	Data *d = sw->private_data;
+
+	if (d->current == SEARCH) {
+		d->priority = 0;
+		if (!d->search)
+			d->search = search_new(search_input, search_reload, sw);
+	} else {
+		g_clear_pointer(&d->search, search_free);
+		list_load(d);
+	}
+	restore_later(sw);
+}
+
 static int
 webnav_init(Mode *sw)
 {
@@ -246,8 +301,7 @@ webnav_init(Mode *sw)
 	config_init(d);
 	sw->private_data = d;
 	view_helpers_init();
-	list_load(d);
-	restore_later(sw);
+	view_load(sw);
 	return TRUE;
 }
 
@@ -260,6 +314,7 @@ webnav_destroy(Mode *sw)
 	if (!d)
 		return;
 	restore_cancel(d);
+	g_clear_pointer(&d->search, search_free);
 	g_free(d->ranked);
 	g_clear_pointer(&d->visible, g_ptr_array_unref);
 	g_clear_pointer(&d->nicknamed, g_ptr_array_unref);
@@ -282,8 +337,10 @@ get_entry(const Mode *sw, unsigned int index)
 	Data *d = sw->private_data;
 	GArray *entries;
 
+	if (d->current == SEARCH)
+		return NULL;
 	if (d->current != HISTORY) {
-		if (index >= d->visible->len)
+		if (!d->visible || index >= d->visible->len)
 			return NULL;
 		return d->priority ? d->ranked[index]
 		    : g_ptr_array_index(d->visible, index);
@@ -318,6 +375,10 @@ webnav_count(const Mode *sw)
 {
 	Data *d = sw->private_data;
 
+	if (d->current == SEARCH) {
+		search_sync(sw);
+		return search_count(d->search);
+	}
 	return d->current != HISTORY ? d->visible->len
 	    : d->lists[HISTORY].entries->len;
 }
@@ -326,8 +387,11 @@ static int
 webnav_match(const Mode *sw, rofi_int_matcher **tokens, unsigned int index)
 {
 	Data *d = sw->private_data;
-	Entry *e = get_entry(sw, index);
+	Entry *e;
 
+	if (d->current == SEARCH)
+		return search_row(d->search, index) != NULL;
+	e = get_entry(sw, index);
 	return e && (e == &up || (d->current != HISTORY && index < d->priority) ||
 	    helper_token_match(tokens, e->text));
 }
@@ -336,11 +400,29 @@ static char *
 print_entry(const Mode *sw, unsigned int index, int *state,
     GList **attrs, int get_value)
 {
+	Data *d = sw->private_data;
 	Entry *e;
 	const char *sep;
 	char *title, *url, *nick, *head, *out;
 
 	(void)attrs;
+	if (d->current == SEARCH) {
+		const char *row;
+
+		*state |= ROW_MARKUP;
+		if (!get_value)
+			return NULL;
+		search_sync(sw);
+		row = search_row(d->search, index);
+		if (!row)
+			return g_strdup("");
+		title = g_markup_escape_text(row, -1);
+		if (index)
+			return title;
+		out = g_strdup_printf("<b>%s</b>\n<span size=\"small\" alpha=\"70%%\">Search Google</span>", title);
+		g_free(title);
+		return out;
+	}
 	if (get_value)
 		ranking_sync(sw);
 	e = get_entry(sw, index);
@@ -375,7 +457,13 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 static char *
 completion(const Mode *sw, unsigned int index)
 {
+	Data *d = sw->private_data;
 	Entry *e;
+
+	if (d->current == SEARCH) {
+		search_sync(sw);
+		return g_strdup(search_row(d->search, index));
+	}
 
 	ranking_sync(sw);
 	e = get_entry(sw, index);
@@ -392,12 +480,17 @@ message(const Mode *sw)
 {
 	Data *d = sw->private_data;
 	List *list = &d->lists[d->current == HISTORY ? HISTORY : BOOKMARKS];
-	const char *error = d->error ? d->error : list->error;
+	const char *error = d->error ? d->error : d->current == SEARCH ? NULL : list->error;
 	char *head, *escaped, *out;
 	const char *hint;
 	const char *path = d->current == HISTORY ? "History" : "Bookmarks";
 
-	if (d->current == NICKNAMES)
+	if (d->current == SEARCH) {
+		path = "Google Search";
+		if (!error && (!view.available || !view.reload))
+			error = "Live suggestions unavailable in this Rofi build; Enter searches the typed query";
+	}
+	else if (d->current == NICKNAMES)
 		path = "Nicknames";
 	else if (d->current == FOLDERS)
 		path = d->folder == ROOT ? "Bookmarks"
@@ -405,11 +498,12 @@ message(const Mode *sw)
 	escaped = g_markup_escape_text(path, -1);
 	hint = !has_nicknames(d) ? "" : d->current == NICKNAMES
 	    ? "  |  Alt+n: Bookmarks" : "  |  Alt+n: Nicknames";
-	head = g_strdup_printf("<b>%s</b> (%u)  |  Alt+f: %s  |  Alt+t: %s%s",
+	head = g_strdup_printf("<b>%s</b> (%u)  |  Alt+f: %s  |  Alt+t: %s%s  |  Alt+s: %s",
 	    escaped, webnav_count(sw) -
 	    (d->current == FOLDERS && d->folder != ROOT),
 	    d->current == FOLDERS ? "Bookmarks" : "Folders",
-	    d->current == HISTORY ? "Bookmarks" : "History", hint);
+	    d->current == HISTORY ? "Bookmarks" : "History", hint,
+	    d->current == SEARCH ? "Bookmarks" : "Search");
 	g_free(escaped);
 	if (!error)
 		return head;
@@ -436,27 +530,31 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 	restore_cancel(d);
 	g_clear_pointer(&d->error, g_free);
 	if (retv & MENU_CUSTOM_COMMAND) {
-		if (d->current != HISTORY && (retv & MENU_LOWER_MASK) <= 3)
+		if (d->current != HISTORY && d->current != SEARCH && (retv & MENU_LOWER_MASK) <= 4)
 			selection_save(d, get_entry(sw, index));
 		switch (retv & MENU_LOWER_MASK) {
-		case 0:
+		case 0: {
+			gboolean from_search = d->current == SEARCH;
+
 			d->priority = 0;
 			d->current = d->current == HISTORY ? BOOKMARKS : HISTORY;
-			list_load(d);
-			restore_later(sw);
-			return RELOAD_DIALOG;
+			view_load(sw);
+			return from_search ? RESET_DIALOG : RELOAD_DIALOG;
+		}
 		case 1:
 			d->current = d->current == FOLDERS ? BOOKMARKS : FOLDERS;
-			list_load(d);
-			restore_later(sw);
+			view_load(sw);
 			return RESET_DIALOG;
 		case 2:
 			d->current = d->current == NICKNAMES ? BOOKMARKS : NICKNAMES;
-			list_load(d);
-			restore_later(sw);
+			view_load(sw);
 			return RESET_DIALOG;
 		case 3: /* Escape, with the actual highlighted row. */
 			return MODE_EXIT;
+		case 4:
+			d->current = d->current == SEARCH ? BOOKMARKS : SEARCH;
+			view_load(sw);
+			return RESET_DIALOG;
 		}
 		return RELOAD_DIALOG;
 	}
@@ -466,6 +564,23 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		return PREVIOUS_DIALOG;
 	if (retv & MENU_QUICK_SWITCH)
 		return retv & MENU_LOWER_MASK;
+	if (d->current == SEARCH && (retv & (MENU_OK | MENU_CUSTOM_INPUT))) {
+		const char *text = input && *input ? *input : search_input(sw);
+		char *url = search_url(search_choice(d->search, text,
+		    retv & MENU_CUSTOM_INPUT ? G_MAXUINT : index));
+		gboolean ok;
+
+		if (!url)
+			return RELOAD_DIALOG;
+		if (d->profile_error) {
+			d->error = g_strdup(d->profile_error);
+			g_free(url);
+			return RELOAD_DIALOG;
+		}
+		ok = open_url(d, url);
+		g_free(url);
+		return ok ? MODE_EXIT : RELOAD_DIALOG;
+	}
 	if (retv & MENU_OK) {
 		e = get_entry(sw, index);
 		if (!e)

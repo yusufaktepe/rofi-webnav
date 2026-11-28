@@ -1,7 +1,7 @@
 # rofi-webnav
 
 A native Rofi 2.x plugin for browsing and searching browser bookmarks, history,
-folders and nicknames on Linux. No browser extension or runtime script required.
+folders, nicknames and live Google search suggestions on Linux. No browser extension or runtime script required.
 
 ## Supported browsers
 
@@ -16,7 +16,7 @@ folders and nicknames on Linux. No browser extension or runtime script required.
 | `firefox` | Detected using `profiles.ini` | Yes (keywords) |
 
 `$XDG_CONFIG_HOME` defaults to `~/.config`. All browsers support Bookmarks,
-History and Folders. Nicknames is available for Vivaldi and Firefox; other
+History, Folders and Google Search. Nicknames is available for Vivaldi and Firefox; other
 browsers hide its shortcut hint. The plugin reads one browser/profile per
 launch, not an aggregate of multiple browsers. Use `ROFI_WEBNAV_PROFILE` for
 non-default profiles or nonstandard installations.
@@ -24,7 +24,7 @@ non-default profiles or nonstandard installations.
 ## Installation (Arch Linux)
 
 ```sh
-sudo pacman -S --needed base-devel rofi glib2 cairo json-c sqlite
+sudo pacman -S --needed base-devel rofi glib2 cairo json-c sqlite curl
 make
 sudo make install
 ```
@@ -41,6 +41,8 @@ ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 \
     -kb-custom-1 Alt+t \
     -kb-custom-2 Alt+f \
     -kb-custom-3 Alt+n \
+    -kb-custom-5 Alt+s \
+    -kb-screenshot Alt+Shift+s \
     -kb-move-word-forward Control+Right \
     -kb-cancel MouseSecondary \
     -kb-custom-4 Escape,Control+g,Control+bracketleft
@@ -53,14 +55,16 @@ Replace `firefox` with a supported browser. If unset, Vivaldi is selected.
 
 | Key | Action |
 | --- | --- |
-| `Alt+t` | History; from History, return to flat Bookmarks. Retains search text. |
+| `Alt+t` | History; from History, return to flat Bookmarks. Retains search text, except when leaving Google Search. |
 | `Alt+f` | Folder browser; from Folders, return to flat Bookmarks. Clears search. |
 | `Alt+n` | Nicknames; from Nicknames, return to flat Bookmarks. Clears search. Vivaldi/Firefox only. |
-| `Enter` | Open the selected URL, enter a folder or return via `..`. |
+| `Alt+s` | Google Search; from Search, return to flat Bookmarks. Clears input. |
+| `Enter` | Open the selected URL, enter a folder, or search the selected Google suggestion. |
+| `Control+Enter` | In Search, search the typed query directly (Rofi's custom-input action). |
 | `Escape` | Save the selected row when enabled and close Rofi. |
 
 Rofi normally binds `Alt+f` to moving forward one word. The launch command
-moves that action to `Control+Right`. The custom Escape binding is required to
+moves that action to `Control+Right`. Rofi also normally binds `Alt+s` to its screenshot action, so the launch command moves screenshots to `Alt+Shift+s`. The custom Escape binding is required to
 capture the actual highlighted row when closing (see compatibility below).
 
 Alternatively, add these to an existing Rofi `configuration` block:
@@ -72,6 +76,8 @@ configuration {
     kb-custom-1: "Alt+t";
     kb-custom-2: "Alt+f";
     kb-custom-3: "Alt+n";
+    kb-custom-5: "Alt+s";
+    kb-screenshot: "Alt+Shift+s";
     kb-move-word-forward: "Control+Right";
     kb-cancel: "MouseSecondary";
     kb-custom-4: "Escape,Control+g,Control+bracketleft";
@@ -88,7 +94,7 @@ ROFI_WEBNAV_BROWSER=brave rofi -modes webnav -show webnav
 Example i3 binding with an explicit browser and all options:
 
 ```i3
-bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
+bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-custom-5 Alt+s -kb-screenshot Alt+Shift+s -kb-move-word-forward Control+Right -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
 
 ## Configuration
@@ -98,7 +104,7 @@ bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes 
 | `ROFI_WEBNAV_BROWSER` | `vivaldi`, `chromium`, `chrome`, `brave`, `edge`, `opera`, `firefox` |
 | `ROFI_WEBNAV_PROFILE` | Automatically chosen profile directory; override with its full path |
 | `ROFI_WEBNAV_EXEC` | Browser executable selected from known names in `PATH`; override with a single executable name or absolute path |
-| `ROFI_WEBNAV_MODE` | `bookmarks` (default), `history`, `folders`, `nicknames` |
+| `ROFI_WEBNAV_MODE` | `bookmarks` (default), `history`, `folders`, `nicknames`, `search` |
 | `ROFI_WEBNAV_REMEMBER_ROW` | Enabled by default; `0` or `false` disables selection persistence |
 | `ROFI_WEBNAV_HISTORY_LIMIT` | `0` (unlimited); positive integer limits the newest history rows |
 
@@ -112,6 +118,7 @@ Examples below assume the Rofi configuration above is in place:
 ```sh
 ROFI_WEBNAV_BROWSER=chromium ROFI_WEBNAV_MODE=history rofi -modes webnav -show webnav
 ROFI_WEBNAV_BROWSER=firefox ROFI_WEBNAV_MODE=nicknames rofi -modes webnav -show webnav
+ROFI_WEBNAV_MODE=search rofi -modes webnav -show webnav -no-sort -no-auto-select
 ROFI_WEBNAV_BROWSER=chrome ROFI_WEBNAV_PROFILE="$HOME/.config/google-chrome/Profile 1" \
     rofi -modes webnav -show webnav
 ROFI_WEBNAV_REMEMBER_ROW=0 ROFI_WEBNAV_MODE=folders rofi -modes webnav -show webnav
@@ -151,6 +158,11 @@ to infer the currently active browser profile.
   the title. Firefox's ordinary URL keywords are supported; POST-data and `%s`
   template keywords are not treated as navigable nicknames. If several ordinary
   keywords point to the same Firefox URL, the alphabetically first is shown.
+- **Search:** Google autocomplete suggestions for any supported browser. The first
+  row is the typed query, followed by up to ten unique suggestions in Google's
+  order. Use Up/Down or Tab to navigate, Control+Space to complete a suggestion
+  into the input, Enter to search the selected row, or Control+Enter to search
+  the exact typed text. Search selections are not persisted.
 
 Titles are bold, with smaller dimmed URLs below. The plugin uses escaped Pango
 markup and Rofi's built-in matching. Browsers without native nicknames skip
@@ -196,6 +208,27 @@ that the content of an allowed URL is safe.
 Firefox receives `--profile <path> --new-tab <url>`; standard Chromium profiles
 receive `--user-data-dir=<parent>` and `--profile-directory=<name>`. Opera's
 legacy direct-profile layout uses `--user-data-dir=<profile>`.
+
+## Google Search
+
+Open directly with `ROFI_WEBNAV_MODE=search`, or bind `Alt+s` using custom key
+5 as above. The recommended Rofi options are `-no-sort -no-auto-select`,
+which preserve Google's ordering and avoid accepting a row automatically.
+The `search.c` module uses libcurl's multi interface and GLib's main loop,
+with a 180 ms debounce, a 25 ms transfer tick only while a request is active,
+a 2-second connection timeout and a 4-second total timeout. A new query,
+clearing input or leaving Search cancels pending requests. There is no
+persistent search cache or external command. Nonblocking DNS support and
+Rofi's runtime view-reload/input helpers are required for live suggestions;
+the typed query can still be submitted without them.
+
+Only Search sends partial typed queries over HTTPS to Google's unofficial
+`https://suggestqueries.google.com/complete/search` endpoint (no API key
+or browser cookies). It may rate-limit, change, or become unavailable.
+If the request fails or has no suggestions, the typed query remains usable.
+Selecting a row opens `https://www.google.com/search?q=...` in the configured
+browser/profile. Search does not load bookmark/history databases or write
+selection state. Normal browser profile detection still applies.
 
 ## State
 
@@ -247,11 +280,11 @@ The plugin is built from five C modules and a small shared header:
 | `bookmarks.c` | Entry creation and Chromium/Firefox bookmark parsing |
 | `database.c` | History queries and locked SQLite database snapshots |
 | `state.c` | Atomic, locked updates and restoration of persistent selections |
+| `search.c` | Debounced HTTPS autocomplete, suggestion parsing and search URL encoding |
 
 Each module compiles into an object file and all objects link into one
 `webnav.so`. Incremental builds recompile changed modules; changes to
-`webnav.h` rebuild all modules. There are no additional runtime dependencies,
-configuration changes or changes to the persistent state format.
+`webnav.h` rebuild all modules. The Search module adds libcurl as a runtime dependency. The persistent state format remains unchanged.
 
 ## Rofi compatibility and testing
 
@@ -272,7 +305,7 @@ Run the included regression suite with `make test` (requires Python 3 and the
 normal development libraries; no running browser or Rofi UI required). It uses
 small test-only Rofi interface stubs and shared UI mocks in `tests/common.h`.
 The UI tests include the Rofi-facing translation unit to exercise private
-callbacks; the four backend modules compile and link separately. The plugin
+callbacks; the backend modules compile and link separately. The Search test includes the Search translation unit to inject deterministic responses and exercises libcurl against a loopback HTTP fixture. The plugin
 itself builds against native Rofi headers. `make clean` removes the object
 files and test executables. Test flags can be
 changed with `TEST_CFLAGS`; the default enables UBSan and warnings as errors.
@@ -305,3 +338,5 @@ launches. Separate compilation and linkage were verified with temporary
 compatibility declarations and real GLib/GIO/GModule, json-c and SQLite
 runtime libraries. Native Rofi compilation, the GitHub Actions run and live
 UI testing remain unverified.
+
+The Google Search update passed all existing browser and state regression tests, plus suggestion parsing, duplicate/markup handling, encoded UTF-8 query launches, query replacement and clearing, view switching, debounce cancellation, and a nonblocking libcurl transfer against a local HTTP fixture. No request to Google was made in the test suite. Native Rofi compilation, live autocomplete against Google, and UI integration remain unverified.

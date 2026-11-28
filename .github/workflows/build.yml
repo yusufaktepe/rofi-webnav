@@ -11,7 +11,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git rofi glib2 cairo json-c sqlite python
+        run: pacman -Syu --noconfirm --needed base-devel git rofi glib2 cairo json-c sqlite curl python
       - uses: actions/checkout@v4
       - name: Build against native Rofi headers
         run: make CFLAGS='-O2 -Werror'

@@ -44,4 +44,20 @@ for browser,prof in [('vivaldi',profile),('firefox',fprof)]:
 statepath=p/'concurrent'/'state'
 subprocess.run([str(bins/'state-test'),str(statepath)],check=True)
 assert list(statepath.parent.iterdir())==[statepath]
+# Search fixture: no live network. The C test injects suggestion responses.
+launch=p/'search-launch';launch.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ARGS"\n');launch.chmod(0o700)
+env={**base,'ROFI_WEBNAV_BROWSER':'vivaldi','ROFI_WEBNAV_EXEC':str(launch),'TEST_ARGS':str(p/'search-args'),'XDG_STATE_HOME':str(p/'search-state')}
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+class Suggestions(BaseHTTPRequestHandler):
+ def do_GET(self):
+  body=b'["loopback",["loopback suggestion"]]'
+  self.send_response(200); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+ def log_message(self,*args): pass
+with ThreadingHTTPServer(('127.0.0.1',0),Suggestions) as server:
+ thread=Thread(target=server.serve_forever,daemon=True); thread.start()
+ try:
+  subprocess.run([str(bins/'search-test')],env={**env,'TEST_SUGGEST_URL':f'http://127.0.0.1:{server.server_port}/'},check=True)
+ finally:
+  server.shutdown(); thread.join()
 print('All regression tests passed')

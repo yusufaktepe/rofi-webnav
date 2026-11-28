@@ -12,6 +12,7 @@ struct Mode {int abi_version; const char *name; int type; void *private_data; in
 #define MENU_QUICK_SWITCH 0x80000
 #define MENU_OK 0x100000
 #define MENU_CANCEL 0x200000
+#define MENU_CUSTOM_INPUT 0x400000
 #define RELOAD_DIALOG 1002
 #define RESET_DIALOG 1004
 #define MODE_EXIT 1000

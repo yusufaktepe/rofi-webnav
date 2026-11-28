@@ -1,9 +1,9 @@
 CC ?= cc
 PKG_CONFIG ?= pkg-config
 PLUGIN_DIR ?= $(shell $(PKG_CONFIG) --variable=pluginsdir rofi)
-PACKAGES = rofi glib-2.0 gio-2.0 gmodule-2.0 cairo json-c sqlite3
+PACKAGES = rofi glib-2.0 gio-2.0 gmodule-2.0 cairo json-c sqlite3 libcurl
 CFLAGS ?= -O2
-SRC = webnav.c browser.c bookmarks.c database.c state.c
+SRC = webnav.c browser.c bookmarks.c database.c state.c search.c
 OBJ = $(SRC:.c=.o)
 
 all: webnav.so
@@ -26,8 +26,8 @@ uninstall:
 clean:
 	rm -f webnav.so $(OBJ) $(TEST_BINS) $(TEST_OBJ)
 
-TEST_PACKAGES = glib-2.0 gio-2.0 gmodule-2.0 json-c sqlite3
-TEST_BINS = tests/test tests/opt-test tests/launchtest tests/state-test
+TEST_PACKAGES = glib-2.0 gio-2.0 gmodule-2.0 json-c sqlite3 libcurl
+TEST_BINS = tests/test tests/opt-test tests/launchtest tests/state-test tests/search-test
 # Test objects use their own flags, independent of the plugin build.
 TEST_OBJ = $(addsuffix .test.o,$(basename $(filter-out webnav.c,$(SRC))))
 TEST_CFLAGS ?= -O2 -g -Werror -fsanitize=undefined
@@ -37,10 +37,16 @@ $(TEST_OBJ): %.test.o: %.c webnav.h
 	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -std=c11 -Wall -Wextra \
 		$$($(PKG_CONFIG) --cflags $(TEST_PACKAGES)) -c -o $@ $<
 
-$(filter-out tests/state-test,$(TEST_BINS)): %: %.c webnav.c $(TEST_HEADERS) $(TEST_OBJ)
+$(filter-out tests/state-test tests/search-test,$(TEST_BINS)): %: %.c webnav.c $(TEST_HEADERS) $(TEST_OBJ)
 	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -std=c11 -Wall -Wextra -rdynamic \
 		-Itests/include $$($(PKG_CONFIG) --cflags $(TEST_PACKAGES)) \
 		-o $@ $< $(TEST_OBJ) $(LDFLAGS) $(if $(filter tests/opt-test,$@),-Wl$(comma)--wrap=g_file_set_contents_full) \
+		$$($(PKG_CONFIG) --libs $(TEST_PACKAGES))
+
+tests/search-test: tests/search-test.c search.c webnav.c $(TEST_HEADERS) $(filter-out search.test.o,$(TEST_OBJ))
+	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -std=c11 -Wall -Wextra -rdynamic \
+		-Itests/include $$($(PKG_CONFIG) --cflags $(TEST_PACKAGES)) \
+		-o $@ $< $(filter-out search.test.o,$(TEST_OBJ)) $(LDFLAGS) \
 		$$($(PKG_CONFIG) --libs $(TEST_PACKAGES))
 
 tests/state-test: tests/state-test.c tests/state-read.h webnav.h state.test.o

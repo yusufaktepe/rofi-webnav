@@ -5,3 +5,4 @@
 /tests/state-test
 
 /*.o
+/tests/search-test
