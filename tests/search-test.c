@@ -1,4 +1,5 @@
 #include "common.h"
+#include <unistd.h>
 /* Inject deterministic Google responses without making a network request. */
 #include "../search.c"
 
