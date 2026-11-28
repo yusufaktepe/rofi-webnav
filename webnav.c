@@ -479,7 +479,7 @@ completion(const Mode *sw, unsigned int index)
 static View
 adjacent_view(const Data *d, int direction)
 {
-	static const View order[] = { BOOKMARKS, HISTORY, FOLDERS, NICKNAMES, SEARCH };
+	static const View order[] = { BOOKMARKS, FOLDERS, NICKNAMES, HISTORY, SEARCH };
 	int i;
 
 	for (i = 0; i < (int)G_N_ELEMENTS(order); i++)

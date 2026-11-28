@@ -69,7 +69,7 @@ Replace `firefox` with a supported browser. If unset, Vivaldi is selected.
 | `Control+Enter` | In Search, search the typed query directly (Rofi's custom-input action). |
 | `Escape` | Save the selected row when enabled and close Rofi. |
 
-View order: Bookmarks → History → Folders → Nicknames → Search → Bookmarks.
+View order: Bookmarks → Folders → Nicknames → History → Search → Bookmarks.
 Nicknames is skipped on unsupported browsers. The current filter is retained
 when switching directly between Bookmarks and History; other transitions clear
 it. Selected rows are saved and restored as before.
