@@ -554,7 +554,7 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		View previous = d->current, next;
 
 		switch (retv & MENU_LOWER_MASK) {
-		case 0: /* Alt+t */
+		case 0: /* Alt+h */
 			next = previous == HISTORY ? BOOKMARKS : HISTORY;
 			break;
 		case 1: /* Alt+f */
@@ -576,6 +576,9 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 			break;
 		case 6: /* Shift+Right */
 			next = adjacent_view(d, 1);
+			break;
+		case 7: /* Alt+b */
+			next = previous == BOOKMARKS ? FOLDERS : BOOKMARKS;
 			break;
 		default:
 			return RELOAD_DIALOG;

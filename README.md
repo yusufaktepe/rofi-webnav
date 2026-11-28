@@ -40,12 +40,14 @@ installing, pass `-plugin-path "$PWD"` from the source directory.
 ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 \
     -kb-mode-previous Control+ISO_Left_Tab \
     -kb-mode-next Control+Tab \
-    -kb-custom-1 Alt+t \
+    -kb-custom-1 Alt+h \
     -kb-custom-2 Alt+f \
     -kb-custom-3 Alt+n \
     -kb-custom-5 Alt+s \
     -kb-custom-6 Shift+Left \
     -kb-custom-7 Shift+Right \
+    -kb-custom-8 Alt+b \
+    -kb-move-word-back Control+Left \
     -kb-move-word-forward Control+Right \
     -kb-screenshot Alt+Shift+s \
     -kb-cancel MouseSecondary \
@@ -61,8 +63,9 @@ Replace `firefox` with a supported browser. If unset, Vivaldi is selected.
 | --- | --- |
 | `Shift+Left` | Previous Webnav view (wraps around). |
 | `Shift+Right` | Next Webnav view (wraps around). |
-| `Alt+t` | Toggle History / Bookmarks. |
-| `Alt+f` | Toggle Folders / Bookmarks. |
+| `Alt+b` | Toggle Bookmarks / Folders; open Bookmarks from other views. |
+| `Alt+h` | Toggle History / Bookmarks. |
+| `Alt+f` | Toggle Folders / Bookmarks; open Folders from other views. |
 | `Alt+n` | Toggle Nicknames / Bookmarks (Vivaldi and Firefox only). |
 | `Alt+s` | Toggle Google Search / Bookmarks. |
 | `Enter` | Open the selected URL, enter a folder, or search the selected Google suggestion. |
@@ -76,7 +79,7 @@ it. Selected rows are saved and restored as before.
 
 Rofi normally uses Shift+Left/Right to switch its own modes. The launch command
 removes these keys from the mode bindings, retaining Control+Tab and
-Control+Shift+Tab for Rofi mode switching. Alt+f and Alt+s also require moving the default word-forward and screenshot bindings as shown above. The custom Escape binding captures
+Control+Shift+Tab for Rofi mode switching. Alt+b, Alt+f and Alt+s also require moving the default word-back, word-forward and screenshot bindings as shown above. The custom Escape binding captures
 the actual highlighted row when closing (see compatibility below).
 
 Alternatively, add these to an existing Rofi `configuration` block:
@@ -87,12 +90,14 @@ configuration {
     element-height: 2;
     kb-mode-previous: "Control+ISO_Left_Tab";
     kb-mode-next: "Control+Tab";
-    kb-custom-1: "Alt+t";
+    kb-custom-1: "Alt+h";
     kb-custom-2: "Alt+f";
     kb-custom-3: "Alt+n";
     kb-custom-5: "Alt+s";
     kb-custom-6: "Shift+Left";
     kb-custom-7: "Shift+Right";
+    kb-custom-8: "Alt+b";
+    kb-move-word-back: "Control+Left";
     kb-move-word-forward: "Control+Right";
     kb-screenshot: "Alt+Shift+s";
     kb-cancel: "MouseSecondary";
@@ -110,7 +115,7 @@ ROFI_WEBNAV_BROWSER=brave rofi -modes webnav -show webnav
 Example i3 binding with an explicit browser and all options:
 
 ```i3
-bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 -kb-mode-previous Control+ISO_Left_Tab -kb-mode-next Control+Tab -kb-custom-1 Alt+t -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-custom-5 Alt+s -kb-custom-6 Shift+Left -kb-custom-7 Shift+Right -kb-move-word-forward Control+Right -kb-screenshot Alt+Shift+s -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
+bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 -kb-mode-previous Control+ISO_Left_Tab -kb-mode-next Control+Tab -kb-custom-1 Alt+h -kb-custom-2 Alt+f -kb-custom-3 Alt+n -kb-custom-5 Alt+s -kb-custom-6 Shift+Left -kb-custom-7 Shift+Right -kb-custom-8 Alt+b -kb-move-word-back Control+Left -kb-move-word-forward Control+Right -kb-screenshot Alt+Shift+s -kb-cancel MouseSecondary -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
 
 ## Configuration
