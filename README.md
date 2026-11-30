@@ -77,7 +77,7 @@ Nicknames is skipped on unsupported browsers. The current filter is retained
 when switching directly between Bookmarks and History; other transitions clear
 it. Selected rows are saved and restored as before. The two-line header shows
 the current view (or current bookmark folder path in Folders) and count on
-the first line, with only the heading underlined, and a compact tab-style
+the first line, and a compact tab-style
 navigation strip on the second line.
 Underlined initial letters indicate Alt shortcuts. The active view is
 bold, inactive views are dimmed, and the arrows indicate Shift+Left/Right
