@@ -529,7 +529,7 @@ message(const Mode *sw)
 		heading = d->folder == ROOT ? "Bookmarks" :
 		    strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
 	escaped = g_markup_escape_text(heading, -1);
-	g_string_append_printf(out, "<span line_height=\"1.3\"><b>%s</b>  <span size=\"small\" alpha=\"70%%\">(%u)</span></span>\n",
+	g_string_append_printf(out, "<u><b>%s</b></u>  <span size=\"small\" alpha=\"70%%\">(%u)</span>\n",
 	    escaped, webnav_count(sw) - (d->current == FOLDERS && d->folder != ROOT));
 	g_free(escaped);
 	g_string_append(out, "<span alpha=\"50%\">‹</span>");

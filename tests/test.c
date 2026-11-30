@@ -8,13 +8,14 @@ check_hints(Mode *m)
  const char *line=strchr(msg,'\n'), *last;
  const char *labels[]={"<u>B</u>ookmarks","<u>F</u>olders","<u>N</u>icknames","<u>H</u>istory","<u>S</u>earch"};
  const View order[]={BOOKMARKS,FOLDERS,NICKNAMES,HISTORY,SEARCH};
- assert(g_str_has_prefix(msg,"<span line_height=\"1.3\">"));
+ assert(g_str_has_prefix(msg,"<u><b>"));
  assert(line && !strchr(line+1,'\n'));
- assert(strstr(msg,"</span></span>\n")==line-strlen("</span></span>"));
- assert(!strstr(line,"line_height"));
+ assert(line-msg >= (int)strlen("</span>") && !strncmp(line-strlen("</span>"),"</span>",strlen("</span>")));
+ assert(strstr(msg,"</b></u>  <span size=\"small\" alpha=\"70%\">("));
+ assert(!strstr(msg,"line_height"));
  if(d->current==FOLDERS) {
   const char *path=d->folder==ROOT?"Bookmarks":strchr(g_array_index(d->lists[BOOKMARKS].entries,Entry,d->folder).text,'\n')+1;
-  char *escaped=g_markup_escape_text(path,-1), *heading=g_strdup_printf("<span line_height=\"1.3\"><b>%s</b>  ",escaped);
+  char *escaped=g_markup_escape_text(path,-1), *heading=g_strdup_printf("<u><b>%s</b></u>  ",escaped);
   assert(!strncmp(msg,heading,strlen(heading)));
   g_free(heading);g_free(escaped);
  }
