@@ -75,7 +75,13 @@ Replace `firefox` with a supported browser. If unset, Vivaldi is selected.
 View order: Bookmarks → Folders → Nicknames → History → Search → Bookmarks.
 Nicknames is skipped on unsupported browsers. The current filter is retained
 when switching directly between Bookmarks and History; other transitions clear
-it. Selected rows are saved and restored as before.
+it. Selected rows are saved and restored as before. The two-line header shows
+the current view (or current bookmark folder path in Folders) and count on
+the first line and a compact tab-style navigation strip on the second line.
+The heading uses a 1.3 line-height multiplier (Pango 1.50 or newer). Underlined initial letters indicate Alt shortcuts. The active view is
+bold, inactive views are dimmed, and the arrows indicate Shift+Left/Right
+navigation. Pressing the active view's shortcut uses the toggle behavior in
+the table above. Hints inherit the theme colors.
 
 Rofi normally uses Shift+Left/Right to switch its own modes. The launch command
 removes these keys from the mode bindings, retaining Control+Tab and

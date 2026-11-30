@@ -476,32 +476,40 @@ completion(const Mode *sw, unsigned int index)
 }
 
 /* View order is independent of the enum's bookmark/history source indices. */
+static const struct {
+	View id;
+	const char *name;
+} views[] = {
+	{ BOOKMARKS, "Bookmarks" },
+	{ FOLDERS,   "Folders" },
+	{ NICKNAMES, "Nicknames" },
+	{ HISTORY,   "History" },
+	{ SEARCH,    "Search" },
+};
+
 static View
 adjacent_view(const Data *d, int direction)
 {
-	static const View order[] = { BOOKMARKS, FOLDERS, NICKNAMES, HISTORY, SEARCH };
 	int i;
 
-	for (i = 0; i < (int)G_N_ELEMENTS(order); i++)
-		if (order[i] == d->current)
+	for (i = 0; i < (int)G_N_ELEMENTS(views); i++)
+		if (views[i].id == d->current)
 			break;
 	do {
-		i = (i + direction + (int)G_N_ELEMENTS(order)) % (int)G_N_ELEMENTS(order);
-	} while (order[i] == NICKNAMES && !has_nicknames(d));
-	return order[i];
+		i = (i + direction + (int)G_N_ELEMENTS(views)) % (int)G_N_ELEMENTS(views);
+	} while (views[i].id == NICKNAMES && !has_nicknames(d));
+	return views[i].id;
 }
 
 static const char *
 view_name(View v)
 {
-	switch (v) {
-	case BOOKMARKS: return "Bookmarks";
-	case HISTORY: return "History";
-	case FOLDERS: return "Folders";
-	case NICKNAMES: return "Nicknames";
-	case SEARCH: return "Search";
-	default: return "";
-	}
+	unsigned int i;
+
+	for (i = 0; i < G_N_ELEMENTS(views); i++)
+		if (views[i].id == v)
+			return views[i].name;
+	return "";
 }
 
 static char *
@@ -510,32 +518,35 @@ message(const Mode *sw)
 	Data *d = sw->private_data;
 	List *list = &d->lists[d->current == HISTORY ? HISTORY : BOOKMARKS];
 	const char *error = d->error ? d->error : d->current == SEARCH ? NULL : list->error;
-	char *head, *escaped, *out;
-	const char *path = d->current == HISTORY ? "History" : "Bookmarks";
+	const char *heading = d->current == SEARCH ? "Google Search" : view_name(d->current);
+	GString *out = g_string_new(NULL);
+	char *escaped;
+	unsigned int i;
 
-	if (d->current == SEARCH) {
-		path = "Google Search";
-		if (!error && (!view.available || !view.reload))
-			error = "Live suggestions unavailable in this Rofi build; Enter searches the typed query";
+	if (d->current == SEARCH && !error && (!view.available || !view.reload))
+		error = "Live suggestions unavailable in this Rofi build; Enter searches the typed query";
+	if (d->current == FOLDERS)
+		heading = d->folder == ROOT ? "Bookmarks" :
+		    strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
+	escaped = g_markup_escape_text(heading, -1);
+	g_string_append_printf(out, "<span line_height=\"1.3\"><b>%s</b>  <span size=\"small\" alpha=\"70%%\">(%u)</span></span>\n",
+	    escaped, webnav_count(sw) - (d->current == FOLDERS && d->folder != ROOT));
+	g_free(escaped);
+	g_string_append(out, "<span alpha=\"50%\">‹</span>");
+	for (i = 0; i < G_N_ELEMENTS(views); i++) {
+		if (views[i].id == NICKNAMES && !has_nicknames(d))
+			continue;
+		g_string_append_printf(out, views[i].id == d->current ?
+		    "   <b><u>%c</u>%s</b>" : "   <span alpha=\"70%%\"><u>%c</u>%s</span>",
+		    views[i].name[0], views[i].name + 1);
 	}
-	else if (d->current == NICKNAMES)
-		path = "Nicknames";
-	else if (d->current == FOLDERS)
-		path = d->folder == ROOT ? "Bookmarks"
-		    : strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
-	escaped = g_markup_escape_text(path, -1);
-	head = g_strdup_printf("<b>%s</b> (%u)  |  Shift+Left: %s  |  Shift+Right: %s",
-	    escaped, webnav_count(sw) -
-	    (d->current == FOLDERS && d->folder != ROOT),
-	    view_name(adjacent_view(d, -1)), view_name(adjacent_view(d, 1)));
-	g_free(escaped);
-	if (!error)
-		return head;
-	escaped = g_markup_escape_text(error, -1);
-	out = g_strdup_printf("%s\n%s", head, escaped);
-	g_free(head);
-	g_free(escaped);
-	return out;
+	g_string_append(out, "   <span alpha=\"50%\">›</span>");
+	if (error) {
+		escaped = g_markup_escape_text(error, -1);
+		g_string_append_printf(out, "\n%s", escaped);
+		g_free(escaped);
+	}
+	return g_string_free(out, FALSE);
 }
 
 static ModeMode

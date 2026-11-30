@@ -1,12 +1,49 @@
 #include "common.h"
 
+static void
+check_hints(Mode *m)
+{
+ Data *d=m->private_data;
+ char *msg=message(m);
+ const char *line=strchr(msg,'\n'), *last;
+ const char *labels[]={"<u>B</u>ookmarks","<u>F</u>olders","<u>N</u>icknames","<u>H</u>istory","<u>S</u>earch"};
+ const View order[]={BOOKMARKS,FOLDERS,NICKNAMES,HISTORY,SEARCH};
+ assert(g_str_has_prefix(msg,"<span line_height=\"1.3\">"));
+ assert(line && !strchr(line+1,'\n'));
+ assert(strstr(msg,"</span></span>\n")==line-strlen("</span></span>"));
+ assert(!strstr(line,"line_height"));
+ if(d->current==FOLDERS) {
+  const char *path=d->folder==ROOT?"Bookmarks":strchr(g_array_index(d->lists[BOOKMARKS].entries,Entry,d->folder).text,'\n')+1;
+  char *escaped=g_markup_escape_text(path,-1), *heading=g_strdup_printf("<span line_height=\"1.3\"><b>%s</b>  ",escaped);
+  assert(!strncmp(msg,heading,strlen(heading)));
+  g_free(heading);g_free(escaped);
+ }
+ assert(!strstr(line,"Alt+") && !strstr(line,"Shift+"));
+ assert(g_str_has_prefix(line+1,"<span alpha=\"50%\">‹</span>"));
+ assert(g_str_has_suffix(line,"   <span alpha=\"50%\">›</span>"));
+ last=line;
+ for(unsigned i=0;i<G_N_ELEMENTS(order);i++) {
+  const char *label=strstr(line,labels[i]);
+  if(order[i]==NICKNAMES && !has_nicknames(d)) assert(!label);
+  else {
+   char *expected=g_strdup_printf(order[i]==d->current?"<b>%s</b>":"<span alpha=\"70%%\">%s</span>",labels[i]);
+   assert(label && label>last && strstr(last,expected));
+   assert(!strstr(label+strlen(labels[i]),labels[i]));
+   last=label;
+   g_free(expected);
+  }
+ }
+ g_free(msg);
+}
+
 int main(int argc,char **argv) {
  assert(argc==2);Mode m=mode;Data *d;char *msg,*id,*before,*after;int ff=!strcmp(argv[1],"firefox"),vi=!strcmp(argv[1],"vivaldi"),nick=ff||vi;
  if(!strcmp(argv[1],"bad")) {start(&m,"folders");d=m.private_data;assert(d->profile_error && !webnav_count(&m));webnav_destroy(&m);return 0;}
  start(&m,"bookmarks");d=m.private_data;assert(has_nicknames(d)==nick);assert(!d->ranked && !d->exec);g_free(preprocess_input(&m,"not-an-exact-nickname"));assert(!d->ranked);expect(&m,BOOKMARKS,ff?4:vi?2:3);
  if(ff) {assert(!strcmp(get_entry(&m,0)->id,"guid:a"));assert(!strcmp(get_entry(&m,1)->id,"guid:b"));assert(!strcmp(get_entry(&m,2)->id,"guid:template"));assert(!strcmp(get_entry(&m,3)->id,"guid:c"));}
  if(!ff&&!vi) {assert(!strcmp(get_entry(&m,2)->id,"account:guid:a"));}
- msg=message(&m);assert(strstr(msg,"Shift+Left: Search") && strstr(msg,"Shift+Right: Folders"));g_free(msg);
+ check_hints(&m);
+ d->error=g_strdup("<error & details>");msg=message(&m);assert(strstr(msg,"\n&lt;error &amp; details&gt;"));g_free(msg);g_clear_pointer(&d->error,g_free);
  if(nick) {
   active.input=ff?"cc":"aa";g_free(preprocess_input(&m,active.input));assert(d->priority==1);
   Entry *original=g_ptr_array_index(d->visible,0);active.input="";
@@ -16,8 +53,8 @@ int main(int argc,char **argv) {
  } else assert(!d->nicknamed);
  assert(!d->folder_restored);
  if(nick) {assert(action(&m,MENU_CUSTOM_COMMAND | 5,1)==RESET_DIALOG);assert(d->current==SEARCH);action(&m,MENU_CUSTOM_COMMAND | 5,0);expect(&m,HISTORY,2);action(&m,MENU_CUSTOM_COMMAND | 5,0);expect(&m,NICKNAMES,ff?2:1);active.input=ff?"cc":"aa";g_free(preprocess_input(&m,active.input));assert(d->priority==1 && !strcmp(get_entry(&m,0)->id,ff?"guid:c":"guid:a"));action(&m,MENU_CUSTOM_COMMAND | 6,0);assert(d->current==HISTORY);action(&m,MENU_CUSTOM_COMMAND | 6,0);assert(d->current==SEARCH);action(&m,MENU_CUSTOM_COMMAND | 6,0);expect(&m,BOOKMARKS,ff?4:2);} else {action(&m,MENU_CUSTOM_COMMAND | 5,1);assert(d->current==SEARCH);action(&m,MENU_CUSTOM_COMMAND | 6,0);expect(&m,BOOKMARKS,3);}
- assert(action(&m,MENU_CUSTOM_COMMAND | 6,1)==RESET_DIALOG);expect(&m,FOLDERS,ff?2:vi?2:3);assert(d->folder_restored);assert(!get_entry(&m,0)->url);
- action(&m,MENU_OK,0);expect(&m,FOLDERS,ff?3:2);
+ assert(action(&m,MENU_CUSTOM_COMMAND | 6,1)==RESET_DIALOG);expect(&m,FOLDERS,ff?2:vi?2:3);check_hints(&m);assert(d->folder_restored);assert(!get_entry(&m,0)->url);
+ action(&m,MENU_OK,0);expect(&m,FOLDERS,ff?3:2);check_hints(&m);
  if(ff) {action(&m,MENU_OK,1);expect(&m,FOLDERS,3);assert(!strcmp(get_entry(&m,1)->id,"guid:b"));}
  unsigned folder=d->folder;char *fid=g_strdup(folder_id(d));selection_save(d,get_entry(&m,1));id=state_get(d,"folder","current");assert(!strcmp(id,fid));g_free(id);
  action(&m,MENU_CUSTOM_COMMAND,1);expect(&m,HISTORY,2);assert(active.selected==G_MAXUINT);assert(!strcmp(get_entry(&m,0)->url,"https://new.test"));
@@ -55,12 +92,12 @@ int main(int argc,char **argv) {
  View order[]={BOOKMARKS,FOLDERS,NICKNAMES,HISTORY,SEARCH};
  for(unsigned i=1;i<5;i++) {
   if(order[i]==NICKNAMES && !nick) continue;
-  action(&m,MENU_CUSTOM_COMMAND | 6,active.selected);assert(d->current==order[i]);
+  action(&m,MENU_CUSTOM_COMMAND | 6,active.selected);assert(d->current==order[i]);check_hints(&m);
  }
  assert(action(&m,MENU_CUSTOM_COMMAND | 6,0)==RESET_DIALOG && d->current==BOOKMARKS);
  for(int i=4;i>=0;i--) {
   if(order[i]==NICKNAMES && !nick) continue;
-  action(&m,MENU_CUSTOM_COMMAND | 5,active.selected);assert(d->current==order[i]);
+  action(&m,MENU_CUSTOM_COMMAND | 5,active.selected);assert(d->current==order[i]);check_hints(&m);
  }
  /* Original Alt shortcuts remain available alongside cycling. */
  assert(action(&m,MENU_CUSTOM_COMMAND,0)==RELOAD_DIALOG && d->current==HISTORY);
