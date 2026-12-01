@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <string.h>
 
 #include <curl/curl.h>
@@ -5,7 +6,7 @@
 
 #include "webnav.h"
 
-enum { CACHE_SIZE = 16, SUGGESTION_LIMIT = 10, MAX_QUERY = 2048,
+enum { CACHE_SIZE = 16, DEFAULT_LIMIT = 10, MAX_LIMIT = 100, MAX_QUERY = 2048,
        MAX_RESPONSE = 65536, DEBOUNCE_MS = 180, TRANSFER_MS = 25,
        CONNECT_MS = 2000, TIMEOUT_MS = 4000 };
 
@@ -17,10 +18,10 @@ typedef struct {
 /* Only Search creates this object. All work and callbacks run on the main
  * context; the timeout exists only while a debounced request is pending. */
 struct Search {
-	char *query;
+	char *query, *language;
 	GPtrArray *rows;
 	Cached cache[CACHE_SIZE];
-	unsigned int next;
+	unsigned int next, limit;
 	const char *error;
 	CURLM *multi;
 	CURL *easy;
@@ -59,7 +60,18 @@ Search *
 search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data)
 {
 	Search *s = g_new0(Search, 1);
+	const char *limit = g_getenv("ROFI_WEBNAV_SUGGESTION_LIMIT");
+	const char *language = g_getenv("ROFI_WEBNAV_SUGGESTION_LANGUAGE");
+	unsigned long count;
 
+	s->limit = DEFAULT_LIMIT;
+	if (limit && *limit && !limit[strspn(limit, "0123456789")]) {
+		count = strtoul(limit, NULL, 10);
+		if (count <= MAX_LIMIT)
+			s->limit = count;
+	}
+	if (language && *language)
+		s->language = g_uri_escape_string(language, NULL, FALSE);
 	s->query = g_strdup("");
 	s->rows = g_ptr_array_new_with_free_func(g_free);
 	s->input = input;
@@ -86,6 +98,7 @@ search_free(Search *s)
 	}
 	g_ptr_array_unref(s->rows);
 	g_free(s->query);
+	g_free(s->language);
 	g_free(s);
 }
 
@@ -123,7 +136,7 @@ parse(Search *s, const char *body)
 	    !(items = json_object_array_get_idx(root, 1)) ||
 	    !json_object_is_type(items, json_type_array))
 		goto done;
-	for (i = 0; i < json_object_array_length(items) && s->rows->len < SUGGESTION_LIMIT; i++) {
+	for (i = 0; i < json_object_array_length(items) && s->rows->len < s->limit; i++) {
 		item = json_object_array_get_idx(items, i);
 		if (!json_object_is_type(item, json_type_string))
 			continue;
@@ -220,11 +233,22 @@ perform(gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
+static char *
+suggestion_url(const Search *s)
+{
+	char *query = g_uri_escape_string(s->query, NULL, FALSE);
+	char *url = g_strconcat("https://suggestqueries.google.com/complete/search?client=firefox&ie=UTF-8&oe=UTF-8&q=",
+	    query, s->language ? "&hl=" : "", s->language ? s->language : "", NULL);
+
+	g_free(query);
+	return url;
+}
+
 static gboolean
 request(gpointer data)
 {
 	Search *s = data;
-	char *query, *url;
+	char *url;
 
 	s->source = 0;
 	if (!current(s)) {
@@ -243,9 +267,7 @@ request(gpointer data)
 		s->multi = curl_multi_init();
 	if (!s->multi || !(s->easy = curl_easy_init()))
 		goto fail;
-	query = g_uri_escape_string(s->query, NULL, FALSE);
-	url = g_strconcat("https://suggestqueries.google.com/complete/search?client=firefox&ie=UTF-8&oe=UTF-8&q=", query, NULL);
-	g_free(query);
+	url = suggestion_url(s);
 	curl_easy_setopt(s->easy, CURLOPT_URL, url);
 	g_free(url);
 	curl_easy_setopt(s->easy, CURLOPT_NOSIGNAL, 1L);
@@ -278,7 +300,7 @@ search_update(Search *s, const char *input)
 	s->error = NULL;
 	g_ptr_array_unref(s->rows);
 	s->rows = g_ptr_array_new_with_free_func(g_free);
-	if (*input && !cache_restore(s)) {
+	if (*input && s->limit && !cache_restore(s)) {
 		if (strlen(input) <= MAX_QUERY)
 			s->source = g_timeout_add(DEBOUNCE_MS, request, s);
 		else

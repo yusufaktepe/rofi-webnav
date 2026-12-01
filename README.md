@@ -137,6 +137,8 @@ bindsym $mod+b exec --no-startup-id env ROFI_WEBNAV_BROWSER=firefox rofi -modes 
 | `ROFI_WEBNAV_MODE` | `bookmarks` (default), `history`, `folders`, `nicknames`, `search` |
 | `ROFI_WEBNAV_REMEMBER_ROW` | Enabled by default; `0` or `false` disables selection persistence |
 | `ROFI_WEBNAV_HISTORY_LIMIT` | `0` (unlimited); positive integer limits the newest history rows |
+| `ROFI_WEBNAV_SUGGESTION_LIMIT` | `10` (default); `0` disables autocomplete, `1`–`100` caps displayed suggestions |
+| `ROFI_WEBNAV_SUGGESTION_LANGUAGE` | Unset (Google's default); language preference, e.g. `en`, `tr`, `en-US` |
 
 Browser aliases `google-chrome`, `brave-browser` and `microsoft-edge` are also
 accepted. Unknown browsers display an error rather than silently opening a
@@ -189,7 +191,7 @@ to infer the currently active browser profile.
   template keywords are not treated as navigable nicknames. If several ordinary
   keywords point to the same Firefox URL, the alphabetically first is shown.
 - **Search:** Google autocomplete suggestions for any supported browser. The first
-  row is the typed query, followed by up to ten unique suggestions in Google's
+  row is the typed query, followed by up to ten unique suggestions by default, in Google's
   order. Use Up/Down or Tab to navigate, Control+Space to complete a suggestion
   into the input, Enter to search the selected row, or Control+Enter to search
   the exact typed text. Search selections are not persisted.
@@ -244,6 +246,22 @@ legacy direct-profile layout uses `--user-data-dir=<profile>`.
 Open directly with `ROFI_WEBNAV_MODE=search`, or cycle to Search using
 Shift+Left/Right or Alt+s as above. The recommended Rofi options are `-no-sort -no-auto-select`,
 which preserve Google's ordering and avoid accepting a row automatically.
+
+For example, to prefer English suggestions and display at most five:
+
+```sh
+ROFI_WEBNAV_SUGGESTION_LIMIT=5 ROFI_WEBNAV_SUGGESTION_LANGUAGE=en \
+    ROFI_WEBNAV_MODE=search rofi -modes webnav -show webnav -no-sort -no-auto-select
+```
+
+The limit excludes the typed query row. Google may return fewer suggestions
+than requested; the limit is applied locally. Unset, empty or invalid limits
+fall back to 10 (valid range: 0–100). A limit of `0` disables autocomplete
+requests entirely without disabling Search. The optional language is passed
+as Google's `hl` parameter, not a strict language filter; unset or empty
+leaves Google's default behavior unchanged. It affects suggestions only, not
+the final search URL. Both settings are fixed for the session.
+
 The `search.c` module uses libcurl's multi interface and GLib's main loop,
 with a 180 ms debounce, a 25 ms transfer tick only while a request is active,
 a 2-second connection timeout and a 4-second total timeout. A new query,

@@ -39,8 +39,36 @@ assert_launch(Mode *m, int key, unsigned int index, const char *expected)
 	g_free(input);
 }
 
+static void
+test_config(unsigned int limit, const char *language)
+{
+	Mode m = mode;
+	Data *d;
+	Search *s;
+	char *url, *expected;
+
+	start(&m, "search");
+	d = m.private_data;
+	s = d->search;
+	assert(s->limit == limit);
+	type(&m, "Türkçe & C++");
+	assert(search_count(s) == 1 && !!s->source == !!limit);
+	url = suggestion_url(s);
+	expected = g_strconcat("https://suggestqueries.google.com/complete/search?client=firefox&ie=UTF-8&oe=UTF-8&q=T%C3%BCrk%C3%A7e%20%26%20C%2B%2B",
+	    *language ? "&hl=" : "", language, NULL);
+	assert(!strcmp(url, expected));
+	g_free(url);
+	g_free(expected);
+	cancel(s);
+	assert(parse(s, "[\"q\",[\"one\",\"one\",\"two\",\"three\",\"four\"]]"));
+	assert(search_count(s) == 1 + (limit < 4 ? limit : 4));
+	assert_launch(&m, MENU_CUSTOM_INPUT, 0, "https://www.google.com/search?q=T%C3%BCrk%C3%A7e%20%26%20C%2B%2B");
+	webnav_destroy(&m);
+	puts("Search configuration: PASS");
+}
+
 int
-main(void)
+main(int argc, char **argv)
 {
 	Mode m = mode;
 	Data *d;
@@ -49,6 +77,10 @@ main(void)
 	int state = 0;
 	unsigned int n, i;
 
+	if (argc == 3) {
+		test_config((unsigned int)strtoul(argv[1], NULL, 10), argv[2]);
+		return 0;
+	}
 	start(&m, "search");
 	d = m.private_data;
 	s = d->search;

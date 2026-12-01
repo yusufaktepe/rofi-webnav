@@ -47,6 +47,12 @@ assert list(statepath.parent.iterdir())==[statepath]
 # Search fixture: no live network. The C test injects suggestion responses.
 launch=p/'search-launch';launch.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ARGS"\n');launch.chmod(0o700)
 env={**base,'ROFI_WEBNAV_BROWSER':'vivaldi','ROFI_WEBNAV_EXEC':str(launch),'TEST_ARGS':str(p/'search-args'),'XDG_STATE_HOME':str(p/'search-state')}
+for limit, language, count, encoded in [
+    ('', '', 10, ''), ('3', 'tr', 3, 'tr'), ('0', 'en', 0, 'en'),
+    ('1', 'en-US', 1, 'en-US'), ('100', 'zh-CN', 100, 'zh-CN'),
+    ('101', '', 10, ''), ('-1', '', 10, ''), ('3x', '', 10, ''),
+    ('999999999999999999999999999999999', '', 10, ''), ('2', 'en&x=1', 2, 'en%26x%3D1')]:
+ subprocess.run([str(bins/'search-test'),str(count),encoded],env={**env,'ROFI_WEBNAV_SUGGESTION_LIMIT':limit,'ROFI_WEBNAV_SUGGESTION_LANGUAGE':language},check=True)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 class Suggestions(BaseHTTPRequestHandler):
