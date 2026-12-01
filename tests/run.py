@@ -51,8 +51,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 class Suggestions(BaseHTTPRequestHandler):
  def do_GET(self):
-  body=b'["loopback",["loopback suggestion"]]'
-  self.send_response(200); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+  code=503 if self.path=='/failure' else 200
+  body=b'not JSON' if self.path=='/invalid' else b'["loopback",["loopback suggestion"]]'
+  self.send_response(code); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
  def log_message(self,*args): pass
 with ThreadingHTTPServer(('127.0.0.1',0),Suggestions) as server:
  thread=Thread(target=server.serve_forever,daemon=True); thread.start()

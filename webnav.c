@@ -284,7 +284,8 @@ view_load(Mode *sw)
 		if (!d->search)
 			d->search = search_new(search_input, search_reload, sw);
 	} else {
-		g_clear_pointer(&d->search, search_free);
+		if (d->search)
+			search_update(d->search, "");
 		list_load(d);
 	}
 	restore_later(sw);
@@ -327,6 +328,7 @@ webnav_destroy(Mode *sw)
 	g_free(d->exec);
 	g_free(d->profile_error);
 	g_free(d->error);
+	g_free(d->state_error);
 	g_free(d);
 	sw->private_data = NULL;
 }
@@ -475,18 +477,6 @@ completion(const Mode *sw, unsigned int index)
 	return g_strndup(e->text, strchr(e->text, '\n') - e->text);
 }
 
-/* View order is independent of the enum's bookmark/history source indices. */
-static const struct {
-	View id;
-	const char *name;
-} views[] = {
-	{ BOOKMARKS, "Bookmarks" },
-	{ FOLDERS,   "Folders" },
-	{ NICKNAMES, "Nicknames" },
-	{ HISTORY,   "History" },
-	{ SEARCH,    "Search" },
-};
-
 static View
 adjacent_view(const Data *d, int direction)
 {
@@ -497,7 +487,7 @@ adjacent_view(const Data *d, int direction)
 			break;
 	do {
 		i = (i + direction + (int)G_N_ELEMENTS(views)) % (int)G_N_ELEMENTS(views);
-	} while (views[i].id == NICKNAMES && !has_nicknames(d));
+	} while (!view_supported(d, &views[i]));
 	return views[i].id;
 }
 
@@ -517,24 +507,30 @@ message(const Mode *sw)
 {
 	Data *d = sw->private_data;
 	List *list = &d->lists[d->current == HISTORY ? HISTORY : BOOKMARKS];
-	const char *error = d->error ? d->error : d->current == SEARCH ? NULL : list->error;
+	const char *error;
+	unsigned int count = webnav_count(sw);
 	const char *heading = d->current == SEARCH ? "Google Search" : view_name(d->current);
 	GString *out = g_string_new(NULL);
 	char *escaped;
 	unsigned int i;
 
-	if (d->current == SEARCH && !error && (!view.available || !view.reload))
-		error = "Live suggestions unavailable in this Rofi build; Enter searches the typed query";
+	error = d->error;
+	if (!error && d->current == SEARCH)
+		error = !view.available || !view.reload ?
+		    "Live suggestions unavailable in this Rofi build; Enter searches the typed query" :
+		    search_error(d->search);
+	else if (!error)
+		error = list->error ? list->error : d->current == HISTORY ? NULL : d->state_error;
 	if (d->current == FOLDERS)
 		heading = d->folder == ROOT ? "Bookmarks" :
 		    strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
 	escaped = g_markup_escape_text(heading, -1);
 	g_string_append_printf(out, "<b>%s</b>  <span size=\"small\" alpha=\"70%%\">(%u)</span>\n",
-	    escaped, webnav_count(sw) - (d->current == FOLDERS && d->folder != ROOT));
+	    escaped, count - (d->current == FOLDERS && d->folder != ROOT));
 	g_free(escaped);
 	g_string_append(out, "<span alpha=\"50%\">‹</span>");
 	for (i = 0; i < G_N_ELEMENTS(views); i++) {
-		if (views[i].id == NICKNAMES && !has_nicknames(d))
+		if (!view_supported(d, &views[i]))
 			continue;
 		g_string_append_printf(out, views[i].id == d->current ?
 		    "   <b><u>%c</u>%s</b>" : "   <span alpha=\"70%%\"><u>%c</u>%s</span>",
@@ -550,6 +546,38 @@ message(const Mode *sw)
 }
 
 static ModeMode
+view_command(Mode *sw, unsigned int key, unsigned int index)
+{
+	Data *d = sw->private_data;
+	View previous = d->current, next;
+	unsigned int i;
+
+	switch (key) {
+	case 3: /* Escape */
+		selection_save(d, get_entry(sw, index));
+		return MODE_EXIT;
+	case 5: /* Shift+Left */
+	case 6: /* Shift+Right */
+		next = adjacent_view(d, key == 5 ? -1 : 1);
+		break;
+	default:
+		for (i = 0; i < NVIEWS && views[i].key != key; i++)
+			;
+		if (i == NVIEWS || !view_supported(d, &views[i]))
+			return RELOAD_DIALOG;
+		next = previous == views[i].id ? views[i].toggle : views[i].id;
+		break;
+	}
+	selection_save(d, get_entry(sw, index));
+	d->priority = 0;
+	d->current = next;
+	view_load(sw);
+	/* Preserve the filter only between the two flat data views. */
+	return (previous == BOOKMARKS && next == HISTORY) ||
+	    (previous == HISTORY && next == BOOKMARKS) ? RELOAD_DIALOG : RESET_DIALOG;
+}
+
+static ModeMode
 webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 {
 	Data *d = sw->private_data;
@@ -561,47 +589,8 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		ranking_sync(sw);
 	restore_cancel(d);
 	g_clear_pointer(&d->error, g_free);
-	if (retv & MENU_CUSTOM_COMMAND) {
-		View previous = d->current, next;
-
-		switch (retv & MENU_LOWER_MASK) {
-		case 0: /* Alt+h */
-			next = previous == HISTORY ? BOOKMARKS : HISTORY;
-			break;
-		case 1: /* Alt+f */
-			next = previous == FOLDERS ? BOOKMARKS : FOLDERS;
-			break;
-		case 2: /* Alt+n */
-			if (!has_nicknames(d))
-				return RELOAD_DIALOG;
-			next = previous == NICKNAMES ? BOOKMARKS : NICKNAMES;
-			break;
-		case 3: /* Escape, with the actual highlighted row. */
-			selection_save(d, get_entry(sw, index));
-			return MODE_EXIT;
-		case 4: /* Alt+s */
-			next = previous == SEARCH ? BOOKMARKS : SEARCH;
-			break;
-		case 5: /* Shift+Left */
-			next = adjacent_view(d, -1);
-			break;
-		case 6: /* Shift+Right */
-			next = adjacent_view(d, 1);
-			break;
-		case 7: /* Alt+b */
-			next = previous == BOOKMARKS ? FOLDERS : BOOKMARKS;
-			break;
-		default:
-			return RELOAD_DIALOG;
-		}
-		selection_save(d, get_entry(sw, index));
-		d->priority = 0;
-		d->current = next;
-		view_load(sw);
-		/* Preserve the filter only between the two flat data views. */
-		return (previous == BOOKMARKS && next == HISTORY) ||
-		    (previous == HISTORY && next == BOOKMARKS) ? RELOAD_DIALOG : RESET_DIALOG;
-	}
+	if (retv & MENU_CUSTOM_COMMAND)
+		return view_command(sw, retv & MENU_LOWER_MASK, index);
 	if (retv & MENU_NEXT)
 		return NEXT_DIALOG;
 	if (retv & MENU_PREVIOUS)

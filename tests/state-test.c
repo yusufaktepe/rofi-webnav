@@ -11,7 +11,8 @@ int main(int argc, char **argv)
 	Data d = { 0 };
 	unsigned int i, j;
 	pid_t children[4];
-	char key[32], *value;
+	char key[32], *value, *path;
+	const char *broken = "[selection\nbookmarks=guid:preserve\n";
 	int status;
 
 	assert(argc == 2);
@@ -39,5 +40,26 @@ int main(int argc, char **argv)
 		}
 	}
 	puts("Concurrent state updates: PASS");
+	/* A malformed file must survive a failed read-modify-write byte for byte. */
+	path = g_strdup_printf("%s.broken", argv[1]);
+	d.statefile = path;
+	assert(g_file_set_contents_full(path, broken, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL));
+	state_update(&d, "bookmarks", "guid:new", FALSE);
+	assert(d.state_error && strstr(d.state_error, "leaving it unchanged"));
+	assert(g_file_get_contents(path, &value, NULL, NULL) && !strcmp(value, broken));
+	g_free(value);
+	/* A directory at the state path is another read error, even as root. */
+	assert(!unlink(path) && !g_mkdir_with_parents(path, 0700));
+	state_update(&d, "bookmarks", "guid:new", FALSE);
+	assert(d.state_error && !rmdir(path));
+	/* A genuinely missing file remains writable, including after an error. */
+	state_update(&d, "bookmarks", "guid:new", FALSE);
+	assert(!d.state_error);
+	value = state_get(&d, "selection", "bookmarks");
+	assert(value && !strcmp(value, "guid:new"));
+	g_free(value);
+	assert(!unlink(path));
+	g_free(path);
+	puts("State read-error protection: PASS");
 	return 0;
 }

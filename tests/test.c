@@ -110,7 +110,7 @@ int main(int argc,char **argv) {
   assert(action(&m,MENU_CUSTOM_COMMAND|2,0)==RESET_DIALOG && d->current==BOOKMARKS);
  } else assert(action(&m,MENU_CUSTOM_COMMAND|2,0)==RELOAD_DIALOG && d->current==BOOKMARKS);
  assert(action(&m,MENU_CUSTOM_COMMAND|4,0)==RESET_DIALOG && d->current==SEARCH);
- assert(action(&m,MENU_CUSTOM_COMMAND|4,0)==RESET_DIALOG && d->current==BOOKMARKS && !d->search);
+ assert(action(&m,MENU_CUSTOM_COMMAND|4,0)==RESET_DIALOG && d->current==BOOKMARKS && d->search && !search_count(d->search));
  /* Alt+b toggles Bookmarks/Folders, or opens Bookmarks from other views. */
  assert(action(&m,MENU_CUSTOM_COMMAND|7,0)==RESET_DIALOG && d->current==FOLDERS);
  assert(action(&m,MENU_CUSTOM_COMMAND|7,0)==RESET_DIALOG && d->current==BOOKMARKS);
@@ -125,7 +125,7 @@ int main(int argc,char **argv) {
  action(&m,MENU_CUSTOM_COMMAND,0);assert(d->current==HISTORY);
  assert(action(&m,MENU_CUSTOM_COMMAND|7,0)==RELOAD_DIALOG && d->current==BOOKMARKS);
  action(&m,MENU_CUSTOM_COMMAND|4,0);assert(d->current==SEARCH);
- assert(action(&m,MENU_CUSTOM_COMMAND|7,0)==RESET_DIALOG && d->current==BOOKMARKS && !d->search);
+ assert(action(&m,MENU_CUSTOM_COMMAND|7,0)==RESET_DIALOG && d->current==BOOKMARKS && d->search && !search_count(d->search));
  webnav_destroy(&m);idle();
  puts(argv[1]);return 0;
 }

@@ -5,11 +5,23 @@
 
 #include "webnav.h"
 
+enum { CACHE_SIZE = 16, SUGGESTION_LIMIT = 10, MAX_QUERY = 2048,
+       MAX_RESPONSE = 65536, DEBOUNCE_MS = 180, TRANSFER_MS = 25,
+       CONNECT_MS = 2000, TIMEOUT_MS = 4000 };
+
+typedef struct {
+	char *query;
+	GPtrArray *rows;
+} Cached;
+
 /* Only Search creates this object. All work and callbacks run on the main
  * context; the timeout exists only while a debounced request is pending. */
 struct Search {
 	char *query;
 	GPtrArray *rows;
+	Cached cache[CACHE_SIZE];
+	unsigned int next;
+	const char *error;
 	CURLM *multi;
 	CURL *easy;
 	char *body;
@@ -59,6 +71,8 @@ search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer da
 void
 search_free(Search *s)
 {
+	unsigned int i;
+
 	if (!s)
 		return;
 	cancel(s);
@@ -66,6 +80,10 @@ search_free(Search *s)
 		curl_multi_cleanup(s->multi);
 	if (s->initialized)
 		curl_global_cleanup();
+	for (i = 0; i < CACHE_SIZE; i++) {
+		g_free(s->cache[i].query);
+		g_clear_pointer(&s->cache[i].rows, g_ptr_array_unref);
+	}
 	g_ptr_array_unref(s->rows);
 	g_free(s->query);
 	g_free(s);
@@ -78,7 +96,7 @@ receive(char *ptr, size_t size, size_t nmemb, void *data)
 	size_t n;
 
 	/* Bound both the response and the allocation, even for chunked replies. */
-	if (size && nmemb > (65536 - s->length) / size)
+	if (size && nmemb > (MAX_RESPONSE - s->length) / size)
 		return 0;
 	n = size * nmemb;
 	s->body = g_renew(char, s->body, s->length + n + 1);
@@ -90,21 +108,22 @@ receive(char *ptr, size_t size, size_t nmemb, void *data)
 
 /* Keep Google's ordering; reject malformed entries, duplicates and the
  * original query (already present as row zero). */
-static void
+static gboolean
 parse(Search *s, const char *body)
 {
 	struct json_object *root, *items, *item;
 	const char *text;
 	size_t i;
 	unsigned int j;
+	gboolean ok = FALSE;
 
 	if (!body || !(root = json_tokener_parse(body)))
-		return;
+		return FALSE;
 	if (!json_object_is_type(root, json_type_array) ||
 	    !(items = json_object_array_get_idx(root, 1)) ||
 	    !json_object_is_type(items, json_type_array))
 		goto done;
-	for (i = 0; i < json_object_array_length(items) && s->rows->len < 10; i++) {
+	for (i = 0; i < json_object_array_length(items) && s->rows->len < SUGGESTION_LIMIT; i++) {
 		item = json_object_array_get_idx(items, i);
 		if (!json_object_is_type(item, json_type_string))
 			continue;
@@ -119,8 +138,38 @@ parse(Search *s, const char *body)
 		if (j == s->rows->len)
 			g_ptr_array_add(s->rows, g_strdup(text));
 	}
+	ok = TRUE;
 done:
 	json_object_put(root);
+	return ok;
+}
+
+/* Immutable, bounded FIFO cache; successful empty responses are cacheable.
+ * Keep the object across view switches, but cancel all network work on exit. */
+static void
+cache_store(Search *s)
+{
+	Cached *entry = &s->cache[s->next];
+
+	g_free(entry->query);
+	g_clear_pointer(&entry->rows, g_ptr_array_unref);
+	entry->query = g_strdup(s->query);
+	entry->rows = g_ptr_array_ref(s->rows);
+	s->next = (s->next + 1) % CACHE_SIZE;
+}
+
+static gboolean
+cache_restore(Search *s)
+{
+	unsigned int i;
+
+	for (i = 0; i < CACHE_SIZE; i++)
+		if (!g_strcmp0(s->cache[i].query, s->query)) {
+			g_ptr_array_unref(s->rows);
+			s->rows = g_ptr_array_ref(s->cache[i].rows);
+			return TRUE;
+		}
+	return FALSE;
 }
 
 static gboolean
@@ -138,14 +187,23 @@ perform(gpointer data)
 	CURLMsg *msg;
 	int running, left;
 	long code;
+	const char *error = "Google suggestions unavailable";
 
 	if (current(s) && curl_multi_perform(s->multi, &running) == CURLM_OK) {
 		while ((msg = curl_multi_info_read(s->multi, &left))) {
 			if (msg->msg != CURLMSG_DONE)
 				continue;
-			if (msg->data.result == CURLE_OK &&
-			    curl_easy_getinfo(s->easy, CURLINFO_RESPONSE_CODE, &code) == CURLE_OK && code == 200)
-				parse(s, s->body);
+			if (msg->data.result == CURLE_OPERATION_TIMEDOUT)
+				error = "Google suggestions timed out";
+			else if (msg->data.result == CURLE_OK &&
+			    curl_easy_getinfo(s->easy, CURLINFO_RESPONSE_CODE, &code) == CURLE_OK && code == 200) {
+				if (parse(s, s->body)) {
+					cache_store(s);
+					error = NULL;
+				} else {
+					error = "Invalid Google suggestion response";
+				}
+			}
 			break;
 		}
 		if (running)
@@ -153,10 +211,12 @@ perform(gpointer data)
 	}
 	s->source = 0;
 	transfer_clear(s);
-	if (current(s))
+	if (current(s)) {
+		s->error = error;
 		s->reload(s->data);
-	else
+	} else {
 		search_update(s, "");
+	}
 	return G_SOURCE_REMOVE;
 }
 
@@ -173,32 +233,35 @@ request(gpointer data)
 	}
 	if (!s->initialized) {
 		if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
-			return G_SOURCE_REMOVE;
+			goto fail;
 		s->initialized = TRUE;
 	}
 	/* Do not fall back to a synchronous DNS resolver on the UI thread. */
 	if (!(curl_version_info(CURLVERSION_NOW)->features & CURL_VERSION_ASYNCHDNS))
-		return G_SOURCE_REMOVE;
+		goto fail;
 	if (!s->multi)
 		s->multi = curl_multi_init();
 	if (!s->multi || !(s->easy = curl_easy_init()))
-		return G_SOURCE_REMOVE;
+		goto fail;
 	query = g_uri_escape_string(s->query, NULL, FALSE);
 	url = g_strconcat("https://suggestqueries.google.com/complete/search?client=firefox&ie=UTF-8&oe=UTF-8&q=", query, NULL);
 	g_free(query);
 	curl_easy_setopt(s->easy, CURLOPT_URL, url);
 	g_free(url);
 	curl_easy_setopt(s->easy, CURLOPT_NOSIGNAL, 1L);
-	curl_easy_setopt(s->easy, CURLOPT_CONNECTTIMEOUT_MS, 2000L);
-	curl_easy_setopt(s->easy, CURLOPT_TIMEOUT_MS, 4000L);
+	curl_easy_setopt(s->easy, CURLOPT_CONNECTTIMEOUT_MS, (long)CONNECT_MS);
+	curl_easy_setopt(s->easy, CURLOPT_TIMEOUT_MS, (long)TIMEOUT_MS);
 	curl_easy_setopt(s->easy, CURLOPT_WRITEFUNCTION, receive);
 	curl_easy_setopt(s->easy, CURLOPT_WRITEDATA, s);
 	curl_easy_setopt(s->easy, CURLOPT_USERAGENT, "rofi-webnav/1.0");
-	if (curl_multi_add_handle(s->multi, s->easy) != CURLM_OK) {
-		transfer_clear(s);
-		return G_SOURCE_REMOVE;
-	}
-	s->source = g_timeout_add(25, perform, s);
+	if (curl_multi_add_handle(s->multi, s->easy) != CURLM_OK)
+		goto fail;
+	s->source = g_timeout_add(TRANSFER_MS, perform, s);
+	return G_SOURCE_REMOVE;
+fail:
+	transfer_clear(s);
+	s->error = "Cannot initialize live Google suggestions";
+	s->reload(s->data);
 	return G_SOURCE_REMOVE;
 }
 
@@ -212,10 +275,22 @@ search_update(Search *s, const char *input)
 	cancel(s);
 	g_free(s->query);
 	s->query = g_strdup(input);
-	g_ptr_array_set_size(s->rows, 0);
-	if (*input && strlen(input) <= 2048)
-		s->source = g_timeout_add(180, request, s);
+	s->error = NULL;
+	g_ptr_array_unref(s->rows);
+	s->rows = g_ptr_array_new_with_free_func(g_free);
+	if (*input && !cache_restore(s)) {
+		if (strlen(input) <= MAX_QUERY)
+			s->source = g_timeout_add(DEBOUNCE_MS, request, s);
+		else
+			s->error = "Query too long for live suggestions";
+	}
 	s->reload(s->data);
+}
+
+const char *
+search_error(const Search *s)
+{
+	return s ? s->error : NULL;
 }
 
 unsigned int

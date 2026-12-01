@@ -16,12 +16,26 @@ static const Browser browsers[] = {
 	{ "firefox", NULL, "firefox", NULL, FIREFOX },
 };
 
+/* Display order, startup option, shortcut and toggle destination. */
+const ViewInfo views[NVIEWS] = {
+	{ BOOKMARKS, FOLDERS,   "Bookmarks", "bookmarks", 7, FALSE },
+	{ FOLDERS,   BOOKMARKS, "Folders",   "folders",   1, FALSE },
+	{ NICKNAMES, BOOKMARKS, "Nicknames", "nicknames", 2, TRUE },
+	{ HISTORY,   BOOKMARKS, "History",   "history",   0, FALSE },
+	{ SEARCH,    BOOKMARKS, "Search",    "search",    4, FALSE },
+};
+
 gboolean
 has_nicknames(const Data *d)
 {
 	return d->browser->kind != CHROMIUM;
 }
 
+gboolean
+view_supported(const Data *d, const ViewInfo *v)
+{
+	return !v->nicknames || has_nicknames(d);
+}
 
 static gboolean
 profile_has(const char *profile, const char *name)
@@ -169,16 +183,12 @@ config_init(Data *d)
 		g_free(key);
 	}
 	mode = g_getenv("ROFI_WEBNAV_MODE");
-	if (g_strcmp0(mode, "search") == 0)
-		d->current = SEARCH;
-	else if (g_strcmp0(mode, "history") == 0)
-		d->current = HISTORY;
-	else if (has_nicknames(d) && g_strcmp0(mode, "nicknames") == 0)
-		d->current = NICKNAMES;
-	else if (g_strcmp0(mode, "folders") == 0)
-		d->current = FOLDERS;
-	else
-		d->current = BOOKMARKS;
+	d->current = BOOKMARKS;
+	for (i = 0; i < NVIEWS; i++)
+		if (view_supported(d, &views[i]) && !g_strcmp0(mode, views[i].option)) {
+			d->current = views[i].id;
+			break;
+		}
 }
 
 static void

@@ -59,4 +59,7 @@ comma := ,
 test: $(TEST_BINS)
 	python3 tests/run.py
 
-.PHONY: all install uninstall clean test
+test-native: webnav.so
+	xvfb-run -a -s "-screen 0 1280x800x24" python3 tests/native.py
+
+.PHONY: all install uninstall clean test test-native

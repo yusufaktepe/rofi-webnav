@@ -11,9 +11,11 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git rofi glib2 cairo json-c sqlite curl python
+        run: pacman -Syu --noconfirm --needed base-devel git rofi glib2 cairo json-c sqlite curl python xorg-server-xvfb xorg-xauth xdotool ttf-dejavu
       - uses: actions/checkout@v4
       - name: Build against native Rofi headers
         run: make CFLAGS='-O2 -Werror'
       - name: Regression tests
         run: make test
+      - name: Native Rofi integration tests
+        run: make test-native

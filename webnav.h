@@ -4,7 +4,7 @@
 #include <glib.h>
 #include <sqlite3.h>
 
-typedef enum { BOOKMARKS, HISTORY, NLISTS, FOLDERS = NLISTS, NICKNAMES, SEARCH } View;
+typedef enum { BOOKMARKS, HISTORY, NLISTS, FOLDERS = NLISTS, NICKNAMES, SEARCH, NVIEWS } View;
 typedef enum { VIVALDI, CHROMIUM, FIREFOX } BrowserKind;
 
 #define ROOT G_MAXUINT
@@ -30,6 +30,15 @@ typedef struct {
 typedef struct Search Search;
 
 typedef struct {
+	View id, toggle;
+	const char *name, *option;
+	unsigned int key; /* Zero-based Rofi custom command. */
+	gboolean nicknames;
+} ViewInfo;
+
+extern const ViewInfo views[NVIEWS];
+
+typedef struct {
 	List lists[NLISTS];
 	Search *search;
 	GPtrArray *visible; /* Borrows entries from the bookmark array. */
@@ -41,12 +50,13 @@ typedef struct {
 	guint restore_source;
 	gboolean remember_row, folder_restored;
 	const Browser *browser;
-	char *profile, *exec, *statefile, *profile_error, *error;
+	char *profile, *exec, *statefile, *profile_error, *error, *state_error;
 } Data;
 
 /* browser.c */
 void config_init(Data *d);
 gboolean has_nicknames(const Data *d);
+gboolean view_supported(const Data *d, const ViewInfo *v);
 gboolean open_url(Data *d, const char *url);
 
 /* bookmarks.c */
@@ -72,6 +82,7 @@ unsigned int selection_restore(Data *d);
 Search *search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data);
 void search_free(Search *s);
 void search_update(Search *s, const char *input);
+const char *search_error(const Search *s);
 unsigned int search_count(const Search *s);
 const char *search_row(const Search *s, unsigned int index);
 const char *search_choice(const Search *s, const char *input, unsigned int index);

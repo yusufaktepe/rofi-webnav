@@ -45,9 +45,9 @@ main(void)
 	Mode m = mode;
 	Data *d;
 	Search *s;
-	char *text;
+	char *text, query[32];
 	int state = 0;
-	unsigned int n;
+	unsigned int n, i;
 
 	start(&m, "search");
 	d = m.private_data;
@@ -60,7 +60,8 @@ main(void)
 	assert(s->source && webnav_count(&m) == 1 && reloads > n);
 	assert(!strcmp(search_row(s, 0), "arch"));
 	cancel(s);
-	parse(s, "[\"arch\",[\"arch\",\"arch linux\",\"arch wiki\",\"arch wiki\",\"<test>&\",42,\"\",\"bad\\nline\"]]");
+	assert(parse(s, "[\"arch\",[\"arch\",\"arch linux\",\"arch wiki\",\"arch wiki\",\"<test>&\",42,\"\",\"bad\\nline\"]]"));
+	cache_store(s);
 	assert(webnav_count(&m) == 4);
 	assert(webnav_match(&m, NULL, 3)); /* Not locally filtered. */
 	assert(!webnav_match(&m, NULL, 4));
@@ -81,6 +82,9 @@ main(void)
 	cancel(s);
 	assert_launch(&m, MENU_OK, 3, "https://www.google.com/search?q=T%C3%BCrk%C3%A7e%20%26%20C%2B%2B");
 	assert(!strcmp(search_choice(s, "new", 1), "new"));
+	type(&m, "arch");
+	assert(!s->source && search_count(s) == 4 && !search_error(s));
+	assert(!strcmp(search_row(s, 1), "arch linux"));
 	type(&m, "clear me");
 	assert(s->source);
 	active.input = ""; /* Rofi skips preprocessing for an empty input. */
@@ -97,8 +101,6 @@ main(void)
 	/* Exercise actual nonblocking libcurl I/O against a local fixture only. */
 	if (g_getenv("TEST_SUGGEST_URL") &&
 	    (curl_version_info(CURLVERSION_NOW)->features & CURL_VERSION_ASYNCHDNS)) {
-		unsigned int i;
-
 		type(&m, "loopback");
 		cancel(s);
 		request(s);
@@ -109,8 +111,39 @@ main(void)
 			g_usleep(10000);
 			idle();
 		}
-		assert(!s->source && search_count(s) == 2);
+		assert(!s->source && search_count(s) == 2 && !search_error(s));
 		assert(!strcmp(search_row(s, 1), "loopback suggestion"));
+		type(&m, "empty response");
+		cancel(s);
+		assert(parse(s, "[\"empty response\",[]]"));
+		cache_store(s);
+		type(&m, "loopback");
+		assert(!s->source && search_count(s) == 2);
+		type(&m, "empty response");
+		assert(!s->source && search_count(s) == 1 && !search_error(s));
+		/* Real HTTP failure and invalid JSON, not just injected status. */
+		for (n = 0; n < 2; n++) {
+			const char *query = n ? "invalid json" : "http failure";
+			char *url = g_strconcat(g_getenv("TEST_SUGGEST_URL"), n ? "invalid" : "failure", NULL);
+
+			type(&m, query);
+			cancel(s);
+			request(s);
+			assert(s->easy && s->source);
+			assert(curl_easy_setopt(s->easy, CURLOPT_URL, url) == CURLE_OK);
+			assert(curl_easy_setopt(s->easy, CURLOPT_NOPROXY, "*") == CURLE_OK);
+			g_free(url);
+			for (i = 0; i < 600 && s->source; i++) {
+				g_usleep(10000);
+				idle();
+			}
+			assert(!s->source && search_count(s) == 1 && search_error(s));
+			assert(!strcmp(search_error(s), n ? "Invalid Google suggestion response" : "Google suggestions unavailable"));
+			type(&m, "loopback");
+			assert(!s->source && !search_error(s));
+			type(&m, query);
+			assert(s->source && !search_error(s)); /* Failed query was not cached. */
+		}
 		type(&m, "cancel active");
 		cancel(s);
 		request(s);
@@ -122,11 +155,37 @@ main(void)
 	type(&m, "before switch");
 	assert(s->source);
 	assert(action(&m, MENU_CUSTOM_COMMAND | 6, 0) == RESET_DIALOG);
-	assert(d->current == BOOKMARKS && !d->search && d->lists[BOOKMARKS].entries);
+	assert(d->current == BOOKMARKS && d->search == s && !s->source && !s->easy && !search_count(s) && d->lists[BOOKMARKS].entries);
 	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
-	assert(d->current == SEARCH && d->search && !webnav_count(&m));
+	assert(d->current == SEARCH && d->search == s && !webnav_count(&m));
+	type(&m, "arch");
+	assert(!s->source && search_count(s) == 4);
+	type(&m, "invalid response");
+	cancel(s);
+	assert(!parse(s, "broken") && !parse(s, "[\"bad\",{}]"));
+	/* Failure is not cached and does not block launching the original query. */
+	s->error = "Google suggestions unavailable";
+	text = message(&m);
+	assert(strstr(text, s->error));
+	g_free(text);
+	type(&m, "arch");
+	assert(!s->error && !s->source);
+	type(&m, "invalid response");
+	assert(s->source && !s->error);
+	/* FIFO eviction bounds the session cache. */
+	for (i = 0; i < CACHE_SIZE; i++) {
+		snprintf(query, sizeof(query), "cache %u", i);
+		type(&m, query);
+		cancel(s);
+		assert(parse(s, "[\"cache\",[\"cached result\"]]"));
+		cache_store(s);
+	}
+	type(&m, "cache 0");
+	assert(!s->source && search_count(s) == 2);
+	type(&m, "arch");
+	assert(s->source && search_count(s) == 1);
 	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
-	assert(d->current == HISTORY && !d->search);
+	assert(d->current == HISTORY && d->search == s && !s->source && !s->easy && !search_count(s));
 	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
 	assert(d->current == NICKNAMES);
 	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);

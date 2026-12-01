@@ -7,25 +7,46 @@
 
 #include "webnav.h"
 
+/* Treat only a missing file as new state. Never replace unreadable or
+ * malformed state with an empty key file. */
 static GKeyFile *
 state_load(Data *d)
 {
 	GKeyFile *file = g_key_file_new();
+	GError *err = NULL;
+	char *message;
 
-	if (!d->statefile || !g_key_file_load_from_file(file, d->statefile, G_KEY_FILE_NONE, NULL)) {
-		g_key_file_unref(file);
-		file = g_key_file_new();
+	if (!d->statefile)
+		return file;
+	if (g_key_file_load_from_file(file, d->statefile, G_KEY_FILE_NONE, &err)) {
+		g_clear_pointer(&d->state_error, g_free);
+		return file;
 	}
-	return file;
+	g_key_file_unref(file);
+	if (g_error_matches(err, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+		g_error_free(err);
+		g_clear_pointer(&d->state_error, g_free);
+		return g_key_file_new();
+	}
+	message = g_strdup_printf("Cannot read state; leaving it unchanged: %s", err->message);
+	if (g_strcmp0(message, d->state_error))
+		g_warning("rofi-webnav: %s", message);
+	g_free(d->state_error);
+	d->state_error = message;
+	g_error_free(err);
+	return NULL;
 }
 
 static char *
 state_get(Data *d, const char *group, const char *key)
 {
 	GKeyFile *file = state_load(d);
-	char *id = g_key_file_get_string(file, group, key, NULL);
+	char *id = NULL;
 
-	g_key_file_unref(file);
+	if (file) {
+		id = g_key_file_get_string(file, group, key, NULL);
+		g_key_file_unref(file);
+	}
 	return id;
 }
 
@@ -137,6 +158,10 @@ state_update(Data *d, const char *key, const char *id, gboolean folder)
 	if ((fd = state_lock(d)) < 0)
 		return;
 	file = state_load(d);
+	if (!file) {
+		close(fd);
+		return;
+	}
 	changed = state_set(file, "selection", key, id);
 	if (current && state_set(file, "folder", "current", current))
 		changed = TRUE;

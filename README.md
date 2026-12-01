@@ -247,15 +247,19 @@ which preserve Google's ordering and avoid accepting a row automatically.
 The `search.c` module uses libcurl's multi interface and GLib's main loop,
 with a 180 ms debounce, a 25 ms transfer tick only while a request is active,
 a 2-second connection timeout and a 4-second total timeout. A new query,
-clearing input or leaving Search cancels pending requests. There is no
-persistent search cache or external command. Nonblocking DNS support and
+clearing input or leaving Search cancels pending requests. A session-only FIFO
+cache retains up to 16 successful queries, including empty suggestion lists,
+across view switches. Failed requests are not cached. Nothing is written to
+disk, and no external command is used. Nonblocking DNS support and
 Rofi's runtime view-reload/input helpers are required for live suggestions;
 the typed query can still be submitted without them.
 
 Only Search sends partial typed queries over HTTPS to Google's unofficial
 `https://suggestqueries.google.com/complete/search` endpoint (no API key
 or browser cookies). It may rate-limit, change, or become unavailable.
-If the request fails or has no suggestions, the typed query remains usable.
+Network, timeout and invalid-response errors are shown in the message. An
+empty successful result is not an error; the typed query remains usable in
+either case.
 Selecting a row opens `https://www.google.com/search?q=...` in the configured
 browser/profile. Search does not load bookmark/history databases or write
 selection state. Normal browser profile detection still applies.
@@ -282,7 +286,9 @@ Stable bookmark GUIDs are used when available (Chromium IDs are a fallback).
 Missing/deleted entries fall back to the first row. Returning via `..` selects
 the folder just left. State writes are atomic, use mode 0600 for new files, and
 are skipped if the value is unchanged. Folder navigation saves the current
-folder and associated selection in one atomic write. A short advisory exclusive
+folder and associated selection in one atomic write. Unreadable or malformed
+state files are left untouched and a warning is reported; only a missing file
+is treated as new state. A short advisory exclusive
 lock on the state directory serializes read-modify-write transactions across
 plugin instances on Linux, without additional lock files. History never reads
 or writes selection state. Disabling row persistence resets views to their first visible result and
@@ -314,7 +320,7 @@ The plugin is built from six C modules and a small shared header:
 
 Each module compiles into an object file and all objects link into one
 `webnav.so`. Incremental builds recompile changed modules; changes to
-`webnav.h` rebuild all modules. The Search module adds libcurl as a runtime dependency. The persistent state format remains unchanged.
+`webnav.h` rebuild all modules. View order, startup names, shortcut IDs and toggle targets share one table.
 
 ## Rofi compatibility and testing
 
@@ -331,44 +337,23 @@ Escape still exits but the latest highlighted row is not saved. Native
 right-click cancel, focus-loss cancellation and forced termination do not capture
 it either. If row persistence is disabled, the Escape remapping is optional.
 
-Run the included regression suite with `make test` (requires Python 3 and the
-normal development libraries; no running browser or Rofi UI required). It uses
-small test-only Rofi interface stubs and shared UI mocks in `tests/common.h`.
-The UI tests include the Rofi-facing translation unit to exercise private
-callbacks; the backend modules compile and link separately. The Search test includes the Search translation unit to inject deterministic responses and exercises libcurl against a loopback HTTP fixture. The plugin
-itself builds against native Rofi headers. `make clean` removes the object
-files and test executables. Test flags can be
-changed with `TEST_CFLAGS`; the default enables UBSan and warnings as errors.
-The GitHub Actions workflow builds against the current Arch Linux Rofi package
-and runs the regression suite on pushes and pull requests.
+## Testing
 
-The code was tested with a standalone C harness using real GLib, GIO, GModule,
-json-c and SQLite runtime libraries and simulated Rofi mode/view callbacks.
-Tests covered all seven browser selectors, bookmark/folder parsing, Chrome
-account bookmarks, Firefox keywords and profile detection, state isolation and
-restoration, history exclusion, disabled row persistence, and launch arguments
-with a mock executable. Exclusively locked SQLite rollback-journal and WAL
-fixtures passed for Chromium and Firefox. Compiler warnings were treated as
-errors and UBSan was enabled. Real browser installations and native Rofi headers
-were unavailable, so the full plugin build, live browser integration and UI
-restoration remain unverified.
+```sh
+make test         # Python 3; standalone regression suite, no display or browser
+make test-native  # Real Rofi on a fresh Xvfb display
+```
 
-Optimization regression checks covered all seven browsers, lazy nickname ranking, folder order against the original full-scan implementation (including empty and nested folders), history limits on normal and locked databases, one state-file write per folder transition, disabled row persistence and deferred executable lookup with mock launches. Standalone harness tests passed with warnings as errors and UBSan; native Rofi and actual browser UI testing remain unverified. No runtime benchmarks were performed.
+The standalone tests compile with warnings as errors and UBSan by default
+(override `TEST_CFLAGS`). They cover browser parsing, SQLite lock fallback,
+view switching, selection persistence, malformed-state protection, nickname
+ranking, URL launching, and Search caching, cancellation and HTTP failures
+using a loopback fixture. No live Google requests are needed.
 
-The reliability update adds regression checks for nickname indexing and clearing
-search input, deferred folder restoration, blocked launch schemes, and 120
-concurrent state updates from four processes. All passed locally with the
-standalone harness and real runtime libraries (temporary GLib declaration
-shims were necessary in the local environment). Native compilation and the
-GitHub Actions workflow have not been run here.
-
-The modular refactor passed the existing regression suite, including the
-exact-nickname selection fix, concurrent state updates and supported URL
-launches. Separate compilation and linkage were verified with temporary
-compatibility declarations and real GLib/GIO/GModule, json-c and SQLite
-runtime libraries. Native Rofi compilation, the GitHub Actions run and live
-UI testing remain unverified.
-
-The Google Search update passed all existing browser and state regression tests, plus suggestion parsing, duplicate/markup handling, encoded UTF-8 query launches, query replacement and clearing, view switching, debounce cancellation, and a nonblocking libcurl transfer against a local HTTP fixture. No request to Google was made in the test suite. Native Rofi compilation, live autocomplete against Google, and UI integration remain unverified.
-
-The view-cycling update adds Shift+Left/Right using `kb-custom-6` and `kb-custom-7`, preserving the original direct Alt shortcuts. The regression suite verifies forward and reverse cycling, wraparound and automatic Nicknames skipping for all seven browsers, plus Search cancellation and existing row persistence. Native Rofi keyboard/UI testing remains unverified.
+The native test requires `xorg-server-xvfb`, `xorg-xauth`, `xdotool`, and a font
+(e.g. `ttf-dejavu` on Arch). It uses the compiled plugin without installing it,
+synthetic browser profiles and a mock launcher. It checks real keyboard
+navigation, saved rows, exact nickname selection, folder and history views,
+unsupported Nicknames skipping, and offline typed Google searches. Both test
+suites run in the Arch Linux GitHub Actions workflow. Native tests use X11;
+they do not validate Wayland rendering or live Google autocomplete.
