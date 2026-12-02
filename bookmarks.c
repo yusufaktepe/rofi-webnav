@@ -101,7 +101,7 @@ folder_add(GArray *entries, const char *title, const char *path,
 	return index;
 }
 
-static const char *
+const char *
 folder_path(GArray *entries, unsigned int parent)
 {
 	return parent == ROOT ? "Bookmarks" :

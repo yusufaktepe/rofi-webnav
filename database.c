@@ -60,10 +60,15 @@ database_read(GArray *entries, const char *path, int flags, int *status,
 		rc = reader(entries, db, limit);
 	}
 	if (rc != SQLITE_OK) {
-		if (db && sqlite3_errcode(db) != SQLITE_OK)
+		const char *message;
+
+		if (db && sqlite3_errcode(db) != SQLITE_OK) {
 			rc = sqlite3_extended_errcode(db);
-		error = g_strdup_printf("Cannot read browser database: %s",
-		    db && sqlite3_errcode(db) != SQLITE_OK ? sqlite3_errmsg(db) : sqlite3_errstr(rc));
+			message = sqlite3_errmsg(db);
+		} else {
+			message = sqlite3_errstr(rc);
+		}
+		error = g_strdup_printf("Cannot read browser database: %s", message);
 	}
 	if (status)
 		*status = rc;

@@ -158,19 +158,17 @@ state_update(Data *d, const char *key, const char *id, gboolean folder)
 	if ((fd = state_lock(d)) < 0)
 		return;
 	file = state_load(d);
-	if (!file) {
-		close(fd);
-		return;
+	if (file) {
+		changed = state_set(file, "selection", key, id);
+		if (state_set(file, "folder", "current", current))
+			changed = TRUE;
+		if (changed) {
+			text = g_key_file_to_data(file, NULL, NULL);
+			state_write(d, text);
+			g_free(text);
+		}
+		g_key_file_unref(file);
 	}
-	changed = state_set(file, "selection", key, id);
-	if (current && state_set(file, "folder", "current", current))
-		changed = TRUE;
-	if (changed) {
-		text = g_key_file_to_data(file, NULL, NULL);
-		state_write(d, text);
-		g_free(text);
-	}
-	g_key_file_unref(file);
 	close(fd);
 }
 

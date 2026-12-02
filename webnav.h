@@ -61,6 +61,7 @@ gboolean open_url(Data *d, const char *url);
 
 /* bookmarks.c */
 void entry_free(gpointer ptr);
+const char *folder_path(GArray *entries, unsigned int parent);
 Entry *entry_add(GArray *entries, const char *title, const char *url,
     const char *nickname, unsigned int parent);
 char *bookmarks_load(Data *d, GArray *entries);

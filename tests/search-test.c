@@ -76,6 +76,7 @@ main(int argc, char **argv)
 	char *text, query[32];
 	int state = 0;
 	unsigned int n, i;
+	GPtrArray *cached;
 
 	if (argc == 3) {
 		test_config((unsigned int)strtoul(argv[1], NULL, 10), argv[2]);
@@ -94,6 +95,7 @@ main(int argc, char **argv)
 	cancel(s);
 	assert(parse(s, "[\"arch\",[\"arch\",\"arch linux\",\"arch wiki\",\"arch wiki\",\"<test>&\",42,\"\",\"bad\\nline\"]]"));
 	cache_store(s);
+	cached = s->rows;
 	assert(webnav_count(&m) == 4);
 	assert(webnav_match(&m, NULL, 3)); /* Not locally filtered. */
 	assert(!webnav_match(&m, NULL, 4));
@@ -116,7 +118,14 @@ main(int argc, char **argv)
 	assert(!strcmp(search_choice(s, "new", 1), "new"));
 	type(&m, "arch");
 	assert(!s->source && search_count(s) == 4 && !search_error(s));
+	assert(s->rows == cached); /* Cache hit reuses the immutable array. */
 	assert(!strcmp(search_row(s, 1), "arch linux"));
+	/* An input pointer may alias a suggestion owned by the current array. */
+	type(&m, "uncached");
+	cancel(s);
+	assert(parse(s, "[\"uncached\",[\"alias query\"]]"));
+	search_update(s, search_row(s, 1));
+	assert(!strcmp(search_row(s, 0), "alias query") && search_count(s) == 1);
 	type(&m, "clear me");
 	assert(s->source);
 	active.input = ""; /* Rofi skips preprocessing for an empty input. */

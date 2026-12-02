@@ -46,6 +46,25 @@ view_helpers_init(void)
 		g_warning("rofi-webnav: selection restoration unavailable in this Rofi build");
 }
 
+/* All optional view operations must target this mode's active view. */
+static RofiViewState *
+active_view(const Mode *sw)
+{
+	RofiViewState *state;
+
+	if (!view.available)
+		return NULL;
+	state = view.active();
+	return state && view.mode(state) == sw ? state : NULL;
+}
+
+static void
+select_row(RofiViewState *state, unsigned int index)
+{
+	view.select(state, index);
+	view.redraw();
+}
+
 static const char *
 search_input(gpointer ptr)
 {
@@ -53,10 +72,10 @@ search_input(gpointer ptr)
 	Data *d = sw->private_data;
 	RofiViewState *state;
 
-	if (!d || d->current != SEARCH || !view.available || !view.reload)
+	if (!d || d->current != SEARCH || !view.reload)
 		return NULL;
-	state = view.active();
-	return state && view.mode(state) == sw ? view.input(state) : NULL;
+	state = active_view(sw);
+	return state ? view.input(state) : NULL;
 }
 
 static void
@@ -83,22 +102,19 @@ restore_idle(gpointer ptr)
 {
 	Mode *sw = ptr;
 	Data *d = sw->private_data;
-	RofiViewState *state = view.active();
+	RofiViewState *state = active_view(sw);
 	const char *input;
 
 	d->restore_source = 0;
-	if (!state || view.mode(state) != sw)
+	if (!state)
 		return G_SOURCE_REMOVE;
 	if (d->current == SEARCH || d->current == HISTORY || !d->remember_row) {
 		/* No saved selection: Rofi maps this sentinel to the first visible row. */
-		view.select(state, G_MAXUINT);
-		view.redraw();
+		select_row(state, G_MAXUINT);
 	} else if (d->visible && d->visible->len) {
 		input = view.input(state);
-		if (!input || !*input) {
-			view.select(state, selection_restore(d));
-			view.redraw();
-		}
+		if (!input || !*input)
+			select_row(state, selection_restore(d));
 	}
 	return G_SOURCE_REMOVE;
 }
@@ -129,21 +145,19 @@ nickname_select_idle(gpointer ptr)
 {
 	Mode *sw = ptr;
 	Data *d = sw->private_data;
-	RofiViewState *state = view.active();
+	RofiViewState *state = active_view(sw);
 	const char *input;
 	char *query;
 
 	d->restore_source = 0;
-	if (!d->priority || !state || view.mode(state) != sw)
+	if (!d->priority || !state)
 		return G_SOURCE_REMOVE;
 	input = view.input(state);
 	if (!input || !*input)
 		return G_SOURCE_REMOVE;
 	query = g_utf8_casefold(input, -1);
-	if (!strcmp(d->ranked[0]->nickname, query)) {
-		view.select(state, 0);
-		view.redraw();
-	}
+	if (!strcmp(d->ranked[0]->nickname, query))
+		select_row(state, 0);
 	g_free(query);
 	return G_SOURCE_REMOVE;
 }
@@ -168,9 +182,10 @@ bookmark_view(Data *d)
 	unsigned int i, pass, start = 0, end = entries->len;
 
 	d->priority = 0;
-	if (!d->visible)
+	if (d->visible)
+		g_ptr_array_set_size(d->visible, 0);
+	else
 		d->visible = g_ptr_array_new();
-	g_ptr_array_set_size(d->visible, 0);
 	if (d->nicknamed)
 		g_ptr_array_set_size(d->nicknamed, 0);
 	if (d->current != FOLDERS) {
@@ -239,39 +254,38 @@ preprocess_input(Mode *sw, const char *input)
 	return g_strdup(input);
 }
 
+/* Load data only once, retrying on a later visit if reading failed. */
 static void
 list_load(Data *d)
 {
-	unsigned int source = d->current == HISTORY ? HISTORY : BOOKMARKS;
+	View source = d->current == HISTORY ? HISTORY : BOOKMARKS;
 	List *list = &d->lists[source];
 
-	if (list->entries && !list->error)
-		goto done;
-	if (!list->entries) {
-		list->entries = g_array_new(FALSE, FALSE, sizeof(Entry));
-		g_array_set_clear_func(list->entries, entry_free);
-	}
-	g_clear_pointer(&list->error, g_free);
-	if (d->profile_error) {
-		list->error = g_strdup(d->profile_error);
-	} else if (source == BOOKMARKS) {
-		list->error = bookmarks_load(d, list->entries);
-	} else {
-		list->error = history_load(d, list->entries);
-	}
-	if (list->error) {
-		g_array_set_size(list->entries, 0);
-		if (source == BOOKMARKS)
-			d->folder = ROOT;
-	}
-done:
-	if (source == BOOKMARKS) {
-		if (d->current == FOLDERS && !d->folder_restored && !list->error) {
-			folder_restore(d);
-			d->folder_restored = TRUE;
+	if (!list->entries || list->error) {
+		if (!list->entries) {
+			list->entries = g_array_new(FALSE, FALSE, sizeof(Entry));
+			g_array_set_clear_func(list->entries, entry_free);
 		}
-		bookmark_view(d);
+		g_clear_pointer(&list->error, g_free);
+		if (d->profile_error)
+			list->error = g_strdup(d->profile_error);
+		else if (source == BOOKMARKS)
+			list->error = bookmarks_load(d, list->entries);
+		else
+			list->error = history_load(d, list->entries);
+		if (list->error) {
+			g_array_set_size(list->entries, 0);
+			if (source == BOOKMARKS)
+				d->folder = ROOT;
+		}
 	}
+	if (source == HISTORY)
+		return;
+	if (d->current == FOLDERS && !d->folder_restored && !list->error) {
+		folder_restore(d);
+		d->folder_restored = TRUE;
+	}
+	bookmark_view(d);
 }
 
 static void
@@ -362,10 +376,10 @@ ranking_sync(const Mode *sw)
 	RofiViewState *state;
 	const char *input;
 
-	if (!d->priority || !view.available)
+	if (!d->priority)
 		return;
-	state = view.active();
-	if (state && view.mode(state) == sw) {
+	state = active_view(sw);
+	if (state) {
 		input = view.input(state);
 		if (!input || !*input)
 			d->priority = 0;
@@ -522,8 +536,7 @@ message(const Mode *sw)
 	else if (!error)
 		error = list->error ? list->error : d->current == HISTORY ? NULL : d->state_error;
 	if (d->current == FOLDERS)
-		heading = d->folder == ROOT ? "Bookmarks" :
-		    strchr(g_array_index(list->entries, Entry, d->folder).text, '\n') + 1;
+		heading = folder_path(list->entries, d->folder);
 	escaped = g_markup_escape_text(heading, -1);
 	g_string_append_printf(out, "<b>%s</b>  <span size=\"small\" alpha=\"70%%\">(%u)</span>\n",
 	    escaped, count - (d->current == FOLDERS && d->folder != ROOT));
@@ -578,6 +591,46 @@ view_command(Mode *sw, unsigned int key, unsigned int index)
 }
 
 static ModeMode
+launch_search(Mode *sw, const char *input, unsigned int index)
+{
+	Data *d = sw->private_data;
+	char *url = search_url(search_choice(d->search, input, index));
+	gboolean ok = FALSE;
+
+	if (!url)
+		return RELOAD_DIALOG;
+	if (d->profile_error)
+		d->error = g_strdup(d->profile_error);
+	else
+		ok = open_url(d, url);
+	g_free(url);
+	return ok ? MODE_EXIT : RELOAD_DIALOG;
+}
+
+static ModeMode
+navigate_folder(Mode *sw, const Entry *e)
+{
+	Data *d = sw->private_data;
+	GArray *entries = d->lists[BOOKMARKS].entries;
+	const char *key = selection_key(d);
+	const char *id = e->id;
+
+	if (e == &up) {
+		Entry *child = &g_array_index(entries, Entry, d->folder);
+
+		d->folder = child->parent;
+		key = selection_key(d);
+		id = child->id;
+	} else {
+		d->folder = (unsigned int)(e - (Entry *)entries->data);
+	}
+	state_update(d, key, id, TRUE);
+	bookmark_view(d);
+	restore_later(sw);
+	return RESET_DIALOG;
+}
+
+static ModeMode
 webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 {
 	Data *d = sw->private_data;
@@ -597,46 +650,15 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		return PREVIOUS_DIALOG;
 	if (retv & MENU_QUICK_SWITCH)
 		return retv & MENU_LOWER_MASK;
-	if (d->current == SEARCH && (retv & (MENU_OK | MENU_CUSTOM_INPUT))) {
-		const char *text = input && *input ? *input : search_input(sw);
-		char *url = search_url(search_choice(d->search, text,
-		    retv & MENU_CUSTOM_INPUT ? G_MAXUINT : index));
-		gboolean ok;
-
-		if (!url)
-			return RELOAD_DIALOG;
-		if (d->profile_error) {
-			d->error = g_strdup(d->profile_error);
-			g_free(url);
-			return RELOAD_DIALOG;
-		}
-		ok = open_url(d, url);
-		g_free(url);
-		return ok ? MODE_EXIT : RELOAD_DIALOG;
-	}
+	if (d->current == SEARCH && (retv & (MENU_OK | MENU_CUSTOM_INPUT)))
+		return launch_search(sw, input && *input ? *input : search_input(sw),
+		    retv & MENU_CUSTOM_INPUT ? G_MAXUINT : index);
 	if (retv & MENU_OK) {
 		e = get_entry(sw, index);
 		if (!e)
 			return RELOAD_DIALOG;
-		if (!e->url) {
-			GArray *entries = d->lists[BOOKMARKS].entries;
-			const char *key = selection_key(d), *id;
-
-			if (e == &up) {
-				Entry *child = &g_array_index(entries, Entry, d->folder);
-
-				d->folder = child->parent;
-				key = selection_key(d);
-				id = child->id;
-			} else {
-				d->folder = (unsigned int)(e - (Entry *)entries->data);
-				id = e->id;
-			}
-			state_update(d, key, id, TRUE);
-			bookmark_view(d);
-			restore_later(sw);
-			return RESET_DIALOG;
-		}
+		if (!e->url)
+			return navigate_folder(sw, e);
 		selection_save(d, e);
 		return open_url(d, e->url) ? MODE_EXIT : RELOAD_DIALOG;
 	}

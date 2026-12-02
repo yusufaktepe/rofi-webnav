@@ -171,18 +171,15 @@ cache_store(Search *s)
 	s->next = (s->next + 1) % CACHE_SIZE;
 }
 
-static gboolean
-cache_restore(Search *s)
+static GPtrArray *
+cache_lookup(const Search *s)
 {
 	unsigned int i;
 
 	for (i = 0; i < CACHE_SIZE; i++)
-		if (!g_strcmp0(s->cache[i].query, s->query)) {
-			g_ptr_array_unref(s->rows);
-			s->rows = g_ptr_array_ref(s->cache[i].rows);
-			return TRUE;
-		}
-	return FALSE;
+		if (!g_strcmp0(s->cache[i].query, s->query))
+			return s->cache[i].rows;
+	return NULL;
 }
 
 static gboolean
@@ -287,21 +284,37 @@ fail:
 	return G_SOURCE_REMOVE;
 }
 
+static gboolean
+blank(const char *input)
+{
+	return !input || !input[strspn(input, " \t\r\n")];
+}
+
 void
 search_update(Search *s, const char *input)
 {
-	if (!input || !input[strspn(input, " \t\r\n")])
+	GPtrArray *cached = NULL;
+	char *query;
+
+	if (blank(input))
 		input = "";
-	if (!g_strcmp0(s->query, input))
+	if (!strcmp(s->query, input))
 		return;
+	/* Input may point to a previous suggestion. Copy before releasing rows. */
+	query = g_strdup(input);
 	cancel(s);
 	g_free(s->query);
-	s->query = g_strdup(input);
+	s->query = query;
 	s->error = NULL;
+	if (*query && s->limit)
+		cached = cache_lookup(s);
+	/* On cache hits, borrow the immutable array without allocating an empty one. */
+	if (cached)
+		g_ptr_array_ref(cached);
 	g_ptr_array_unref(s->rows);
-	s->rows = g_ptr_array_new_with_free_func(g_free);
-	if (*input && s->limit && !cache_restore(s)) {
-		if (strlen(input) <= MAX_QUERY)
+	s->rows = cached ? cached : g_ptr_array_new_with_free_func(g_free);
+	if (*query && s->limit && !cached) {
+		if (strlen(query) <= MAX_QUERY)
 			s->source = g_timeout_add(DEBOUNCE_MS, request, s);
 		else
 			s->error = "Query too long for live suggestions";
@@ -344,7 +357,7 @@ search_url(const char *query)
 {
 	char *encoded, *url;
 
-	if (!query || !query[strspn(query, " \t\r\n")])
+	if (blank(query))
 		return NULL;
 	encoded = g_uri_escape_string(query, NULL, FALSE);
 	url = g_strconcat("https://www.google.com/search?q=", encoded, NULL);

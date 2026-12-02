@@ -69,6 +69,10 @@ int main(int argc,char **argv) {
   active.input="AA";g_free(preprocess_input(&m,active.input));
   assert(active.selected==1 && d->priority==1);idle();
   assert(active.selected==0 && !strcmp(get_entry(&m,0)->id,"guid:a"));
+  /* A pending nickname selection must not target another Rofi mode. */
+  active.selected=1;active.input="cc";g_free(preprocess_input(&m,active.input));
+  active.sw=NULL;idle();assert(active.selected==1);active.sw=&m;
+  active.input="aa";g_free(preprocess_input(&m,active.input));idle();assert(active.selected==0);
   /* Manual navigation after the one-shot callback remains possible. */
   active.selected=1;idle();assert(active.selected==1);
   active.input="cc";g_free(preprocess_input(&m,active.input));idle();
