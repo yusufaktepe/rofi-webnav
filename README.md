@@ -359,6 +359,7 @@ it either. If row persistence is disabled, the Escape remapping is optional.
 
 ```sh
 make test         # Python 3; standalone regression suite, no display or browser
+make test-asan    # AddressSanitizer + UBSan; rebuild test objects
 make test-native  # Real Rofi on a fresh Xvfb display
 ```
 
@@ -366,12 +367,17 @@ The standalone tests compile with warnings as errors and UBSan by default
 (override `TEST_CFLAGS`). They cover browser parsing, SQLite lock fallback,
 view switching, selection persistence, malformed-state protection, nickname
 ranking, URL launching, and Search caching, cancellation and HTTP failures
-using a loopback fixture. No live Google requests are needed.
+using a loopback fixture. No live Google requests are needed. `make test-asan`
+rebuilds only the standalone test binaries with AddressSanitizer and UBSan,
+then removes them on success. The production plugin exports only its Rofi mode
+symbol; sanitizer flags are not applied to the production build.
 
 The native test requires `xorg-server-xvfb`, `xorg-xauth`, `xdotool`, and a font
 (e.g. `ttf-dejavu` on Arch). It uses the compiled plugin without installing it,
 synthetic browser profiles and a mock launcher. It checks real keyboard
 navigation, saved rows, exact nickname selection, folder and history views,
-unsupported Nicknames skipping, and offline typed Google searches. Both test
-suites run in the Arch Linux GitHub Actions workflow. Native tests use X11;
+unsupported Nicknames skipping, offline typed Google searches and stale Search
+selection after a cached query change. A temporary test plugin uses a local
+HTTP fixture for deterministic suggestions; the normal plugin is not changed.
+All test suites run in the Arch Linux GitHub Actions workflow. Native tests use X11;
 they do not validate Wayland rendering or live Google autocomplete.

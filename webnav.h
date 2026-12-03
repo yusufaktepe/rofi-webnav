@@ -82,7 +82,7 @@ unsigned int selection_restore(Data *d);
 /* search.c */
 Search *search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data);
 void search_free(Search *s);
-void search_update(Search *s, const char *input);
+gboolean search_update(Search *s, const char *input);
 const char *search_error(const Search *s);
 unsigned int search_count(const Search *s);
 const char *search_row(const Search *s, unsigned int index);

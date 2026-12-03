@@ -7,6 +7,9 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -74,10 +77,11 @@ with tempfile.TemporaryDirectory(prefix="webnav-native-") as tmp:
            "-kb-move-word-back", "Control+Left", "-kb-move-word-forward", "Control+Right",
            "-kb-screenshot", "Alt+Shift+s", "-kb-cancel", "MouseSecondary"]
 
-    def run(label, mode, actions, expected=None, browser="vivaldi"):
+    def run(label, mode, actions, expected=None, browser="vivaldi", plugin=ROOT):
         print(f"Native: {label}", flush=True)
         args.unlink(missing_ok=True)
-        with subprocess.Popen(cmd, env={**env, "ROFI_WEBNAV_MODE": mode,
+        with subprocess.Popen([str(plugin) if arg == str(ROOT) else arg for arg in cmd],
+                              env={**env, "ROFI_WEBNAV_MODE": mode,
                                          "ROFI_WEBNAV_BROWSER": browser}) as proc:
             try:
                 wait_for(lambda: subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^rofi"],
@@ -130,4 +134,61 @@ with tempfile.TemporaryDirectory(prefix="webnav-native-") as tmp:
 
     run("wrap to Search and submit typed query offline", "bookmarks", search,
         "https://www.google.com/search?q=arch%20linux")
+    def search_edit():
+        type_text("arch")
+        key("Down", "ctrl+w")
+        type_text("linux")
+        key("Return")
+
+    run("edit Search query and accept with Enter", "search", search_edit,
+        "https://www.google.com/search?q=linux")
+    # Exercise genuine Rofi line maps with deterministic, equal-sized result
+    # sets. Build a temporary plugin using a loopback-only autocomplete URL.
+    received = []
+
+    class Suggestions(BaseHTTPRequestHandler):
+        def do_GET(self):
+            query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
+            body = json.dumps([query, [query + " first", query + " second"]]).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            received.append(query)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Suggestions) as server:
+        plugin = tmp / "fixture-plugin"
+        plugin.mkdir()
+        subprocess.run(["make", "native-fixture", f"NATIVE_PLUGIN={plugin / 'webnav.so'}",
+                        f"NATIVE_ENDPOINT=http://127.0.0.1:{server.server_port}/?q="],
+                       cwd=ROOT, check=True)
+        env.update(no_proxy="127.0.0.1", NO_PROXY="127.0.0.1")
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def suggestions(text, expected):
+                received.clear()
+                type_text(text)
+                wait_for(lambda: expected in received, f"suggestions for {expected}")
+                time.sleep(0.6)  # Transfer polling and asynchronous Rofi reload.
+
+            run("select a real suggestion", "search",
+                lambda: (suggestions("arch", "arch"), key("Down", "Return")),
+                "https://www.google.com/search?q=arch%20first", plugin=plugin)
+
+            def cached_edit():
+                suggestions("arch", "arch")
+                suggestions("x", "archx")
+                key("Down", "Down")
+                key("BackSpace")  # Cached arch has the same number of rows.
+                key("Return")
+
+            run("query edit resets highlighted cached suggestion", "search", cached_edit,
+                "https://www.google.com/search?q=arch", plugin=plugin)
+        finally:
+            server.shutdown()
+            thread.join()
     print("Native Rofi integration: PASS")

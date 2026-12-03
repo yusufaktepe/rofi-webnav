@@ -6,6 +6,10 @@
 
 #include "webnav.h"
 
+#ifndef WEBNAV_SUGGEST_ENDPOINT
+#define WEBNAV_SUGGEST_ENDPOINT "https://suggestqueries.google.com/complete/search?client=firefox&ie=UTF-8&oe=UTF-8&q="
+#endif
+
 enum { CACHE_SIZE = 16, DEFAULT_LIMIT = 10, MAX_LIMIT = 100, MAX_QUERY = 2048,
        MAX_RESPONSE = 65536, DEBOUNCE_MS = 180, TRANSFER_MS = 25,
        CONNECT_MS = 2000, TIMEOUT_MS = 4000 };
@@ -119,31 +123,54 @@ receive(char *ptr, size_t size, size_t nmemb, void *data)
 	return n;
 }
 
-/* Keep Google's ordering; reject malformed entries, duplicates and the
- * original query (already present as row zero). */
 static gboolean
-parse(Search *s, const char *body)
+valid_suggestion(const char *text, size_t length)
 {
+	const unsigned char *p = (const unsigned char *)text;
+
+	if (!length || strlen(text) != length || !text[strspn(text, " ")] ||
+	    !g_utf8_validate(text, -1, NULL))
+		return FALSE;
+	for (; *p; p++)
+		if (*p < 0x20 || *p == 0x7f ||
+		    (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f))
+			return FALSE;
+	return TRUE;
+}
+
+/* Keep Google's ordering; reject malformed responses and skip unusable
+ * entries, duplicates and the original query (already row zero). */
+static gboolean
+parse(Search *s, const char *body, size_t length)
+{
+	struct json_tokener *tok;
 	struct json_object *root, *items, *item;
 	const char *text;
 	size_t i;
 	unsigned int j;
-	gboolean ok = FALSE;
+	gboolean ok;
 
-	if (!body || !(root = json_tokener_parse(body)))
+	if (!body || !length || length > MAX_RESPONSE || memchr(body, '\0', length))
 		return FALSE;
-	if (!json_object_is_type(root, json_type_array) ||
-	    !(items = json_object_array_get_idx(root, 1)) ||
-	    !json_object_is_type(items, json_type_array))
-		goto done;
+	if (!(tok = json_tokener_new()))
+		return FALSE;
+	json_tokener_set_flags(tok, JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
+	root = json_tokener_parse_ex(tok, body, (int)length);
+	ok = json_tokener_get_error(tok) == json_tokener_success &&
+	    json_tokener_get_parse_end(tok) == length;
+	json_tokener_free(tok);
+	if (!ok || !json_object_is_type(root, json_type_array) ||
+	    !json_object_is_type(json_object_array_get_idx(root, 0), json_type_string) ||
+	    !json_object_is_type(items = json_object_array_get_idx(root, 1), json_type_array)) {
+		json_object_put(root);
+		return FALSE;
+	}
 	for (i = 0; i < json_object_array_length(items) && s->rows->len < s->limit; i++) {
 		item = json_object_array_get_idx(items, i);
 		if (!json_object_is_type(item, json_type_string))
 			continue;
 		text = json_object_get_string(item);
-		if (!*text || !text[strspn(text, " ")] || strlen(text) != (size_t)json_object_get_string_len(item) ||
-		    !g_utf8_validate(text, -1, NULL) || strpbrk(text, "\r\n\t") ||
-		    !strcmp(s->query, text))
+		if (!valid_suggestion(text, json_object_get_string_len(item)) || !strcmp(s->query, text))
 			continue;
 		for (j = 0; j < s->rows->len; j++)
 			if (!strcmp(g_ptr_array_index(s->rows, j), text))
@@ -151,10 +178,8 @@ parse(Search *s, const char *body)
 		if (j == s->rows->len)
 			g_ptr_array_add(s->rows, g_strdup(text));
 	}
-	ok = TRUE;
-done:
 	json_object_put(root);
-	return ok;
+	return TRUE;
 }
 
 /* Immutable, bounded FIFO cache; successful empty responses are cacheable.
@@ -207,7 +232,7 @@ perform(gpointer data)
 				error = "Google suggestions timed out";
 			else if (msg->data.result == CURLE_OK &&
 			    curl_easy_getinfo(s->easy, CURLINFO_RESPONSE_CODE, &code) == CURLE_OK && code == 200) {
-				if (parse(s, s->body)) {
+				if (parse(s, s->body, s->length)) {
 					cache_store(s);
 					error = NULL;
 				} else {
@@ -234,7 +259,7 @@ static char *
 suggestion_url(const Search *s)
 {
 	char *query = g_uri_escape_string(s->query, NULL, FALSE);
-	char *url = g_strconcat("https://suggestqueries.google.com/complete/search?client=firefox&ie=UTF-8&oe=UTF-8&q=",
+	char *url = g_strconcat(WEBNAV_SUGGEST_ENDPOINT,
 	    query, s->language ? "&hl=" : "", s->language ? s->language : "", NULL);
 
 	g_free(query);
@@ -290,16 +315,18 @@ blank(const char *input)
 	return !input || !input[strspn(input, " \t\r\n")];
 }
 
-void
+gboolean
 search_update(Search *s, const char *input)
 {
 	GPtrArray *cached = NULL;
+	unsigned int count = search_count(s);
+	gboolean had_error = s->error != NULL;
 	char *query;
 
 	if (blank(input))
 		input = "";
 	if (!strcmp(s->query, input))
-		return;
+		return FALSE;
 	/* Input may point to a previous suggestion. Copy before releasing rows. */
 	query = g_strdup(input);
 	cancel(s);
@@ -319,7 +346,11 @@ search_update(Search *s, const char *input)
 		else
 			s->error = "Query too long for live suggestions";
 	}
-	s->reload(s->data);
+	/* Rofi already refilters on input changes. Reload only when its row
+	 * count or error message needs updating; asynchronous replies still reload. */
+	if (count != search_count(s) || had_error || s->error)
+		s->reload(s->data);
+	return TRUE;
 }
 
 const char *

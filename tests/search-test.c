@@ -3,6 +3,12 @@
 /* Inject deterministic Google responses without making a network request. */
 #include "../search.c"
 
+static gboolean
+parse_text(Search *s, const char *body)
+{
+	return parse(s, body, strlen(body));
+}
+
 static void
 type(Mode *m, const char *input)
 {
@@ -12,6 +18,7 @@ type(Mode *m, const char *input)
 	query = preprocess_input(m, input);
 	assert(!strcmp(query, input));
 	g_free(query);
+	idle();
 }
 
 static void
@@ -60,7 +67,7 @@ test_config(unsigned int limit, const char *language)
 	g_free(url);
 	g_free(expected);
 	cancel(s);
-	assert(parse(s, "[\"q\",[\"one\",\"one\",\"two\",\"three\",\"four\"]]"));
+	assert(parse_text(s, "[\"q\",[\"one\",\"one\",\"two\",\"three\",\"four\"]]"));
 	assert(search_count(s) == 1 + (limit < 4 ? limit : 4));
 	assert_launch(&m, MENU_CUSTOM_INPUT, 0, "https://www.google.com/search?q=T%C3%BCrk%C3%A7e%20%26%20C%2B%2B");
 	webnav_destroy(&m);
@@ -91,9 +98,18 @@ main(int argc, char **argv)
 	n = reloads;
 	type(&m, "arch");
 	assert(s->source && webnav_count(&m) == 1 && reloads > n);
-	assert(!strcmp(search_row(s, 0), "arch"));
+	assert(!strcmp(search_row(s, 0), "arch") && active.selected == 0);
+	n = reloads;
+	active.selected = 42;
+	type(&m, "archx");
+	assert(reloads == n && active.selected == 0);
+	type(&m, "arch");
+	assert(reloads == n);
+	active.selected = 2;
+	type(&m, "arch");
+	assert(active.selected == 2); /* Same query preserves manual selection. */
 	cancel(s);
-	assert(parse(s, "[\"arch\",[\"arch\",\"arch linux\",\"arch wiki\",\"arch wiki\",\"<test>&\",42,\"\",\"bad\\nline\"]]"));
+	assert(parse_text(s, "[\"arch\",[\"arch\",\"arch linux\",\"arch wiki\",\"arch wiki\",\"<test>&\",42,\"\",\"bad\\nline\"]]"));
 	cache_store(s);
 	cached = s->rows;
 	assert(webnav_count(&m) == 4);
@@ -118,12 +134,19 @@ main(int argc, char **argv)
 	assert(!strcmp(search_choice(s, "new", 1), "new"));
 	type(&m, "arch");
 	assert(!s->source && search_count(s) == 4 && !search_error(s));
+	/* A fast Enter before the deferred selection reset searches the typed query. */
+	type(&m, "different");
+	active.input = "arch";
+	text = preprocess_input(&m, active.input);
+	g_free(text);
+	assert(d->restore_source && s->rows == cached);
+	assert_launch(&m, MENU_OK, 2, "https://www.google.com/search?q=arch");
 	assert(s->rows == cached); /* Cache hit reuses the immutable array. */
 	assert(!strcmp(search_row(s, 1), "arch linux"));
 	/* An input pointer may alias a suggestion owned by the current array. */
 	type(&m, "uncached");
 	cancel(s);
-	assert(parse(s, "[\"uncached\",[\"alias query\"]]"));
+	assert(parse_text(s, "[\"uncached\",[\"alias query\"]]"));
 	search_update(s, search_row(s, 1));
 	assert(!strcmp(search_row(s, 0), "alias query") && search_count(s) == 1);
 	type(&m, "clear me");
@@ -156,7 +179,7 @@ main(int argc, char **argv)
 		assert(!strcmp(search_row(s, 1), "loopback suggestion"));
 		type(&m, "empty response");
 		cancel(s);
-		assert(parse(s, "[\"empty response\",[]]"));
+		assert(parse_text(s, "[\"empty response\",[]]"));
 		cache_store(s);
 		type(&m, "loopback");
 		assert(!s->source && search_count(s) == 2);
@@ -203,7 +226,15 @@ main(int argc, char **argv)
 	assert(!s->source && search_count(s) == 4);
 	type(&m, "invalid response");
 	cancel(s);
-	assert(!parse(s, "broken") && !parse(s, "[\"bad\",{}]"));
+	assert(!parse_text(s, "broken") && !parse_text(s, "[\"bad\",{}]"));
+	assert(!parse_text(s, "[\"bad\",[\"x\"]]junk"));
+	assert(!parse_text(s, "[\"bad\",[\"x\",]]"));
+	assert(!parse_text(s, "[42,[]]"));
+	assert(!parse_text(s, "[\"bad\",[\"\xff\"]]"));
+	assert(!parse(s, "[\"bad\",[]]\0junk", sizeof("[\"bad\",[]]\0junk") - 1));
+	assert(search_count(s) == 1);
+	assert(parse_text(s, "[\"bad\",[\"bad\\u0000suffix\",\"bad\\u0001\",\"bad\\u007f\",\"bad\\u0085\",\"valid\"]] \n"));
+	assert(search_count(s) == 2 && !strcmp(search_row(s, 1), "valid"));
 	/* Failure is not cached and does not block launching the original query. */
 	s->error = "Google suggestions unavailable";
 	text = message(&m);
@@ -218,7 +249,7 @@ main(int argc, char **argv)
 		snprintf(query, sizeof(query), "cache %u", i);
 		type(&m, query);
 		cancel(s);
-		assert(parse(s, "[\"cache\",[\"cached result\"]]"));
+		assert(parse_text(s, "[\"cache\",[\"cached result\"]]"));
 		cache_store(s);
 	}
 	type(&m, "cache 0");

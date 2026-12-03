@@ -17,5 +17,7 @@ jobs:
         run: make CFLAGS='-O2 -Werror'
       - name: Regression tests
         run: make test
+      - name: AddressSanitizer and UBSan
+        run: make test-asan
       - name: Native Rofi integration tests
         run: make test-native

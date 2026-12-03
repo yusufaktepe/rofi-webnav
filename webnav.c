@@ -110,7 +110,7 @@ restore_idle(gpointer ptr)
 		return G_SOURCE_REMOVE;
 	if (d->current == SEARCH || d->current == HISTORY || !d->remember_row) {
 		/* No saved selection: Rofi maps this sentinel to the first visible row. */
-		select_row(state, G_MAXUINT);
+		select_row(state, d->current == SEARCH && search_count(d->search) ? 0 : G_MAXUINT);
 	} else if (d->visible && d->visible->len) {
 		input = view.input(state);
 		if (!input || !*input)
@@ -221,7 +221,8 @@ preprocess_input(Mode *sw, const char *input)
 
 	d->priority = 0;
 	if (d->current == SEARCH) {
-		search_update(d->search, input);
+		if (search_update(d->search, input))
+			restore_later(sw);
 		return g_strdup(input);
 	}
 	if (d->current == HISTORY || !d->nicknamed || !d->nicknamed->len || !input || !*input)
@@ -419,7 +420,7 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 	Data *d = sw->private_data;
 	Entry *e;
 	const char *sep;
-	char *title, *url, *nick, *head, *out;
+	char *title, *url, *nick, *out;
 
 	(void)attrs;
 	if (d->current == SEARCH) {
@@ -449,23 +450,20 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 		return g_strdup("<b>↰ ..</b>\n<span size=\"small\" alpha=\"70%\">Parent folder</span>");
 	sep = memchr(e->text, '\n', e->displaylen);
 	title = g_markup_escape_text(e->text, sep ? (size_t)(sep - e->text) : e->displaylen);
+	if (!sep && !e->nickname)
+		return title;
+	url = sep ? g_markup_escape_text(sep + 1, e->displaylen - (sep + 1 - e->text)) : NULL;
 	if (e->nickname) {
 		nick = g_markup_escape_text(e->text + e->displaylen + 1, -1);
-		head = g_strdup_printf("<b>%s</b>  <span size=\"small\" alpha=\"70%%\">[%s]</span>",
-		    title, nick);
+		out = g_strdup_printf("<b>%s</b>  <span size=\"small\" alpha=\"70%%\">[%s]</span>%s%s%s%s",
+		    title, nick, sep ? "\n<span size=\"small\" alpha=\"70%\">" : "",
+		    sep && !e->url ? "Folder · " : "", url ? url : "", sep ? "</span>" : "");
 		g_free(nick);
-	} else if (sep) {
-		head = g_strdup_printf("<b>%s%s</b>", e->url ? "" : "▸ ", title);
 	} else {
-		return title;
+		out = g_strdup_printf("<b>%s%s</b>\n<span size=\"small\" alpha=\"70%%\">%s%s</span>",
+		    e->url ? "" : "▸ ", title, e->url ? "" : "Folder · ", url);
 	}
 	g_free(title);
-	if (!sep)
-		return head;
-	url = g_markup_escape_text(sep + 1, e->displaylen - (sep + 1 - e->text));
-	out = g_strdup_printf("%s\n<span size=\"small\" alpha=\"70%%\">%s%s</span>",
-	    head, e->url ? "" : "Folder · ", url);
-	g_free(head);
 	g_free(url);
 	return out;
 }
@@ -635,6 +633,7 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 {
 	Data *d = sw->private_data;
 	Entry *e;
+	gboolean search_reset = d->current == SEARCH && d->restore_source;
 
 	if (input && *input && !**input)
 		d->priority = 0;
@@ -652,7 +651,7 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		return retv & MENU_LOWER_MASK;
 	if (d->current == SEARCH && (retv & (MENU_OK | MENU_CUSTOM_INPUT)))
 		return launch_search(sw, input && *input ? *input : search_input(sw),
-		    retv & MENU_CUSTOM_INPUT ? G_MAXUINT : index);
+		    (retv & MENU_CUSTOM_INPUT) || search_reset ? G_MAXUINT : index);
 	if (retv & MENU_OK) {
 		e = get_entry(sw, index);
 		if (!e)

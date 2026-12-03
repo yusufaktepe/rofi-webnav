@@ -12,7 +12,7 @@ webnav.so: $(OBJ)
 	$(CC) $(CFLAGS) -shared -o $@ $(OBJ) $(LDFLAGS) $$($(PKG_CONFIG) --libs $(PACKAGES))
 
 $(OBJ): %.o: %.c webnav.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC \
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC -fvisibility=hidden \
 		$$($(PKG_CONFIG) --cflags $(PACKAGES)) -c -o $@ $<
 
 install: webnav.so
@@ -59,7 +59,26 @@ comma := ,
 test: $(TEST_BINS)
 	python3 tests/run.py
 
+# Rebuild test objects with the alternate instrumentation (not the plugin).
+test-asan:
+	$(MAKE) clean-tests
+	$(MAKE) test TEST_CFLAGS='-O1 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie'
+	$(MAKE) clean-tests
+
+clean-tests:
+	rm -f $(TEST_BINS) $(TEST_OBJ)
+
+# A separate plugin for deterministic native suggestion tests. Production
+# webnav.so is never modified by this fixture build.
+native-fixture: $(filter-out search.o,$(OBJ))
+	test -n "$(NATIVE_PLUGIN)" && test -n "$(NATIVE_ENDPOINT)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC -fvisibility=hidden \
+		-DWEBNAV_SUGGEST_ENDPOINT='"$(NATIVE_ENDPOINT)"' \
+		$$($(PKG_CONFIG) --cflags $(PACKAGES)) -c -o "$(NATIVE_PLUGIN).o" search.c
+	$(CC) $(CFLAGS) -shared -o "$(NATIVE_PLUGIN)" $(filter-out search.o,$(OBJ)) "$(NATIVE_PLUGIN).o" \
+		$(LDFLAGS) $$($(PKG_CONFIG) --libs $(PACKAGES))
+
 test-native: webnav.so
 	xvfb-run -a -s "-screen 0 1280x800x24" python3 tests/native.py
 
-.PHONY: all install uninstall clean test test-native
+.PHONY: all install uninstall clean clean-tests test test-asan test-native native-fixture
