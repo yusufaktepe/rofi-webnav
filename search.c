@@ -19,8 +19,7 @@ typedef struct {
 	GPtrArray *rows;
 } Cached;
 
-/* Only Search creates this object. All work and callbacks run on the main
- * context; the timeout exists only while a debounced request is pending. */
+/* Requests and callbacks run on the main context. */
 struct Search {
 	char *query, *language;
 	GPtrArray *rows;
@@ -113,7 +112,7 @@ receive(char *ptr, size_t size, size_t nmemb, void *data)
 	Search *s = data;
 	size_t n;
 
-	/* Bound both the response and the allocation, even for chunked replies. */
+	/* Bound the response size even for chunked transfers. */
 	if (size && nmemb > (MAX_RESPONSE - s->length) / size)
 		return 0;
 	n = size * nmemb;
@@ -139,8 +138,7 @@ valid_suggestion(const char *text, size_t length)
 	return TRUE;
 }
 
-/* Keep Google's ordering; reject malformed responses and skip unusable
- * entries, duplicates and the original query (already row zero). */
+/* Preserve Google's order; omit invalid entries, duplicates and row zero. */
 static gboolean
 parse(Search *s, const char *body, size_t length)
 {
@@ -183,8 +181,7 @@ parse(Search *s, const char *body, size_t length)
 	return TRUE;
 }
 
-/* Immutable, bounded FIFO cache; successful empty responses are cacheable.
- * Keep the object across view switches, but cancel all network work on exit. */
+/* FIFO cache of successful responses, including empty lists. */
 static void
 cache_store(Search *s)
 {
@@ -336,7 +333,7 @@ search_update(Search *s, const char *input)
 	s->error = NULL;
 	if (*query && s->live && s->limit)
 		cached = cache_lookup(s);
-	/* On cache hits, borrow the immutable array without allocating an empty one. */
+	/* Reuse the cached array. */
 	if (cached)
 		g_ptr_array_ref(cached);
 	g_ptr_array_unref(s->rows);
@@ -347,8 +344,7 @@ search_update(Search *s, const char *input)
 		else
 			s->error = "Query too long for live suggestions";
 	}
-	/* A cache hit can replace every suggestion without changing the count.
-	 * Plain typed-query edits still use Rofi's normal refilter. */
+	/* Equal-sized cache hits still need a reload; plain edits refilter. */
 	if (s->live && (count != search_count(s) || (cached && cached->len) || had_error || s->error))
 		s->reload(s->data);
 	return TRUE;

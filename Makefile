@@ -28,7 +28,7 @@ clean:
 
 TEST_PACKAGES = glib-2.0 gio-2.0 gmodule-2.0 json-c sqlite3 libcurl
 TEST_BINS = tests/test tests/opt-test tests/launchtest tests/state-test tests/search-test
-# Test objects use their own flags, independent of the plugin build.
+# Keep test flags separate from plugin flags.
 TEST_OBJ = $(addsuffix .test.o,$(basename $(filter-out webnav.c,$(SRC))))
 TEST_CFLAGS ?= -O2 -g -Werror -fsanitize=undefined
 TEST_HEADERS = tests/common.h tests/state-read.h webnav.h tests/include/rofi/mode.h tests/include/rofi/mode-private.h tests/include/rofi/helper.h
@@ -59,7 +59,7 @@ comma := ,
 test: $(TEST_BINS)
 	python3 tests/run.py
 
-# Rebuild test objects with the alternate instrumentation (not the plugin).
+# Rebuild tests with sanitizers.
 test-asan:
 	$(MAKE) clean-tests
 	$(MAKE) test TEST_CFLAGS='-O1 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie'
@@ -68,8 +68,7 @@ test-asan:
 clean-tests:
 	rm -f $(TEST_BINS) $(TEST_OBJ)
 
-# A separate plugin for deterministic native suggestion tests. Production
-# webnav.so is never modified by this fixture build.
+# Build the loopback autocomplete fixture separately from webnav.so.
 native-fixture: $(filter-out search.o,$(OBJ))
 	test -n "$(NATIVE_PLUGIN)" && test -n "$(NATIVE_ENDPOINT)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC -fvisibility=hidden \

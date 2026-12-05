@@ -7,8 +7,7 @@
 
 #include "webnav.h"
 
-/* Treat only a missing file as new state. Never replace unreadable or
- * malformed state with an empty key file. */
+/* Do not overwrite unreadable or malformed state. */
 static GKeyFile *
 state_load(Data *d)
 {
@@ -78,8 +77,7 @@ folder_id(Data *d)
 	    g_array_index(d->lists[BOOKMARKS].entries, Entry, d->folder).id;
 }
 
-/* Lock the stable directory inode, not the atomically replaced state file.
- * All profiles share this short-lived lock; no extra lock file is needed. */
+/* Lock the directory: atomic replacement changes the state file inode. */
 static int
 state_lock(Data *d)
 {
@@ -122,7 +120,6 @@ state_write(Data *d, const char *text)
 	}
 }
 
-/* Update a key only if its value changed. */
 static gboolean
 state_set(GKeyFile *file, const char *group, const char *key, const char *id)
 {
@@ -139,7 +136,7 @@ state_set(GKeyFile *file, const char *group, const char *key, const char *id)
 	return changed;
 }
 
-/* Save the selected row and folder location together when navigating. */
+/* Save folder location and selection in one transaction. */
 void
 state_update(Data *d, const char *key, const char *id, gboolean folder)
 {

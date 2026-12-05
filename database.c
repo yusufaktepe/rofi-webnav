@@ -76,7 +76,7 @@ database_read(GArray *entries, const char *path, int flags, int *status,
 	return error;
 }
 
-/* A stable-looking copy is best effort, not a transactional backup. */
+/* A stable file copy is not a transactional SQLite backup. */
 static const char *const suffixes[] = { "", "-journal", "-wal" };
 
 typedef struct {

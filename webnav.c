@@ -12,8 +12,8 @@ enum { ROW_MARKUP = 1 << 3 };
 
 static Entry up = { .text = "..", .id = "up", .displaylen = 2, .parent = ROOT };
 
-/* These Rofi 2.1.x view helpers are not part of the installed mode API.
- * Resolve them at runtime: an incompatible build must not prevent loading. */
+/* Resolve private Rofi view functions at runtime so the mode can still load
+ * when they are unavailable. */
 typedef struct RofiViewState RofiViewState;
 static struct {
 	RofiViewState *(*active)(void);
@@ -46,7 +46,7 @@ view_helpers_init(void)
 		g_warning("rofi-webnav: selection restoration unavailable in this Rofi build");
 }
 
-/* All optional view operations must target this mode's active view. */
+/* Never operate on another mode's view. */
 static RofiViewState *
 active_view(const Mode *sw)
 {
@@ -109,7 +109,7 @@ restore_idle(gpointer ptr)
 	if (!state)
 		return G_SOURCE_REMOVE;
 	if (d->current == SEARCH || d->current == HISTORY || !d->remember_row) {
-		/* No saved selection: Rofi maps this sentinel to the first visible row. */
+		/* G_MAXUINT selects the first visible row. */
 		select_row(state, d->current == SEARCH && search_count(d->search) ? 0 : G_MAXUINT);
 	} else if (d->visible && d->visible->len) {
 		input = view.input(state);
@@ -178,7 +178,7 @@ visible_add(Data *d, Entry *e)
 	}
 }
 
-/* Build the view before Rofi reloads its rows. Folder subtrees are contiguous. */
+/* Folder subtrees occupy contiguous ranges. */
 static void
 bookmark_view(Data *d)
 {
@@ -260,8 +260,7 @@ preprocess_input(Mode *sw, const char *input)
 	return g_strdup(input);
 }
 
-/* Cache usable data, including partial Chromium bookmarks. Retry an
- * unsuccessful read on a later visit only if there is nothing to display. */
+/* Retry failed reads on the next visit only if no entries were loaded. */
 static void
 list_load(Data *d)
 {
@@ -635,8 +634,8 @@ navigate_folder(Mode *sw, const Entry *e)
 	return RESET_DIALOG;
 }
 
-/* Accept an exact nickname even if Enter precedes refiltering or its idle
- * selection. Once selection has completed, respect manual row navigation. */
+/* Enter can precede refiltering or the selection idle callback. After
+ * selection, honor manual row changes. */
 static Entry *
 accept_entry(const Mode *sw, unsigned int index, const char *input, gboolean pending)
 {
