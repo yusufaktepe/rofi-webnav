@@ -461,7 +461,7 @@ print_entry(const Mode *sw, unsigned int index, int *state,
 	url = sep ? g_markup_escape_text(sep + 1, e->displaylen - (sep + 1 - e->text)) : NULL;
 	if (e->nickname) {
 		nick = g_markup_escape_text(e->text + e->displaylen + 1, -1);
-		out = g_strdup_printf("<b>%s</b>  <span size=\"small\" alpha=\"70%%\">[%s]</span>%s%s%s%s",
+		out = g_strdup_printf("<b>%s</b> <span size=\"small\" alpha=\"70%%\">[%s]</span>%s%s%s%s",
 		    title, nick, sep ? "\n<span size=\"small\" alpha=\"70%\">" : "",
 		    sep && !e->url ? "Folder · " : "", url ? url : "", sep ? "</span>" : "");
 		g_free(nick);
