@@ -3,6 +3,8 @@
 Rofi 2.x plugin for browser bookmarks, history and Google search on Linux.
 Written in C; no browser extension or helper script is needed.
 
+![rofi-webnav bookmarks view](https://github.com/user-attachments/assets/a2c1b678-c7ea-43cb-a2cb-3d93ae12e3f0)
+
 ## Supported browsers
 
 | `ROFI_WEBNAV_BROWSER` | Default profile (relative to `$XDG_CONFIG_HOME`) | Nicknames |
@@ -47,7 +49,6 @@ ROFI_WEBNAV_BROWSER=firefox rofi -modes webnav -show webnav -no-sort -eh 2 \
     -kb-custom-8 Alt+b \
     -kb-move-word-back Control+Left \
     -kb-move-word-forward Control+Right \
-    -kb-screenshot Alt+Shift+s \
     -kb-cancel MouseSecondary \
     -kb-custom-4 Escape,Control+g,Control+bracketleft
 ```
@@ -73,8 +74,7 @@ History, Search. Nicknames is skipped on unsupported browsers. Underlined
 initials indicate Alt shortcuts; the active view is bold. Only switching directly
 between Bookmarks and History retains the filter.
 
-The custom bindings replace Rofi's default mode, word-motion and screenshot
-bindings. The Escape remapping saves the highlighted row before closing.
+The custom bindings replace Rofi's default mode and word-motion bindings. The Escape remapping saves the highlighted row before closing.
 
 Alternatively, add these to an existing Rofi `configuration` block:
 
@@ -93,7 +93,6 @@ configuration {
     kb-custom-8: "Alt+b";
     kb-move-word-back: "Control+Left";
     kb-move-word-forward: "Control+Right";
-    kb-screenshot: "Alt+Shift+s";
     kb-cancel: "MouseSecondary";
     kb-custom-4: "Escape,Control+g,Control+bracketleft";
 }
@@ -206,8 +205,7 @@ Writes are atomic and serialized by a directory lock. Unreadable or malformed
 files are left untouched. Missing bookmarks fall back to the first row.
 `ROFI_WEBNAV_REMEMBER_ROW=0` disables saving/restoring rows without deleting
 old selections or forgetting the last folder. Delete the relevant file to
-reset state. State from the old `rofi-vivaldi` plugin is not migrated. Use `webnav.so`,
-mode `webnav` and the `ROFI_WEBNAV_*` variables in place of the old names.
+reset state.
 
 ## Rofi compatibility
 
