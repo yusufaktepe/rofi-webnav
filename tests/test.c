@@ -39,6 +39,16 @@ check_hints(Mode *m)
 
 int main(int argc,char **argv) {
  assert(argc==2);Mode m=mode;Data *d;char *msg,*id,*before,*after;int ff=!strcmp(argv[1],"firefox"),vi=!strcmp(argv[1],"vivaldi"),nick=ff||vi;
+ if(!strncmp(argv[1],"partial-",8)) {
+  const char *expected = !strcmp(argv[1],"partial-local") ? "guid:a" : "account:guid:a";
+  start(&m,"bookmarks");d=m.private_data;
+  assert(webnav_count(&m)==1 && !strcmp(get_entry(&m,0)->id,expected));
+  assert(d->lists[BOOKMARKS].error);
+  assert(strstr(d->lists[BOOKMARKS].error,!strcmp(argv[1],"partial-local")?"Account:":"Local:"));
+  action(&m,MENU_CUSTOM_COMMAND|1,0);assert(d->current==FOLDERS && webnav_count(&m)==1);
+  action(&m,MENU_CUSTOM_COMMAND|1,0);assert(webnav_count(&m)==1 && !strcmp(get_entry(&m,0)->id,expected));
+  webnav_destroy(&m);puts(argv[1]);return 0;
+ }
  if(!strcmp(argv[1],"bad")) {start(&m,"folders");d=m.private_data;assert(d->profile_error && !webnav_count(&m));webnav_destroy(&m);return 0;}
  start(&m,"bookmarks");d=m.private_data;assert(has_nicknames(d)==nick);assert(!d->ranked && !d->exec);g_free(preprocess_input(&m,"not-an-exact-nickname"));assert(!d->ranked);expect(&m,BOOKMARKS,ff?4:vi?2:3);
  if(ff) {assert(!strcmp(get_entry(&m,0)->id,"guid:a"));assert(!strcmp(get_entry(&m,1)->id,"guid:b"));assert(!strcmp(get_entry(&m,2)->id,"guid:template"));assert(!strcmp(get_entry(&m,3)->id,"guid:c"));}

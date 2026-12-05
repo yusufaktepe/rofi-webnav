@@ -210,8 +210,10 @@ requires the runtime view helpers described below.
 
 Chromium-family bookmarks come from `roots.bookmark_bar.children` in `Bookmarks`
 and, where present, `AccountBookmarks`. The main Bookmarks folder is the root;
-Other bookmarks, Mobile bookmarks and Trash are excluded. Account entries use
-separate stable identifiers to avoid collisions with local entries. Firefox
+Other bookmarks, Mobile bookmarks and Trash are excluded. If one bookmark file
+cannot be read, the readable file remains available with a warning; nonempty
+partial results are cached for the session. Restart Rofi after repairing the file.
+Account entries use separate stable identifiers to avoid collisions with local entries. Firefox
 bookmarks come from `moz_bookmarks` and `moz_places` in `places.sqlite`;
 `moz_keywords` provides URL keywords. The folder view starts at a virtual
 Bookmarks root containing the Bookmarks Toolbar and Bookmarks Menu. Firefox's
@@ -226,7 +228,9 @@ Databases are opened read-only with a short busy timeout. If a lock or certain
 read-only/shared-memory errors prevent reading, the plugin copies the database
 and any rollback journal/WAL into a private temporary directory, checks that the
 source file metadata did not change during copying, and reads/recovers only the
-copy. Temporary files are removed afterwards. This is a best-effort snapshot,
+copy. Only transient lock errors or changes to source files trigger another
+snapshot attempt (at most three); permanent errors stop immediately.
+Temporary files are removed afterwards. This is a best-effort snapshot,
 not a transactional backup; concurrent writes or unflushed visits may still
 prevent obtaining current data. Restart Rofi to reload.
 
@@ -270,7 +274,9 @@ cache retains up to 16 successful queries, including empty suggestion lists,
 across view switches. Failed requests are not cached. Nothing is written to
 disk, and no external command is used. Nonblocking DNS support and
 Rofi's runtime view-reload/input helpers are required for live suggestions;
-the typed query can still be submitted without them.
+without them, no autocomplete requests are scheduled and the typed query
+can still be submitted. Returning to a cached query refreshes the suggestions
+even when the row count is unchanged.
 
 Only Search sends partial typed queries over HTTPS to Google's unofficial
 `https://suggestqueries.google.com/complete/search` endpoint (no API key
@@ -347,7 +353,9 @@ a main-loop idle callback after a reload. This avoids reliance on the private
 view structure. When the helpers are not exported, the plugin logs a warning
 and normal navigation works, but restoring/resetting rows and automatically
 resetting nickname order on empty input and automatically selecting exact
-nickname matches are unavailable.
+nickname matches are unavailable. Accepting an exact nickname with Enter
+also checks the typed query, so rapid acceptance before a selection callback
+does not launch the previously highlighted bookmark.
 
 Normal Rofi cancellation does not reliably return the highlighted row. The
 custom Escape mapping shown above captures it before exiting. Without it,

@@ -80,7 +80,7 @@ void selection_save(Data *d, const Entry *e);
 unsigned int selection_restore(Data *d);
 
 /* search.c */
-Search *search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data);
+Search *search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data, gboolean live);
 void search_free(Search *s);
 gboolean search_update(Search *s, const char *input);
 const char *search_error(const Search *s);

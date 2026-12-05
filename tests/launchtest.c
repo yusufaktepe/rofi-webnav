@@ -2,7 +2,7 @@
 #include <unistd.h>
 
 static void
-launch(Data *d, const char *url)
+check_launch(Data *d, const char *url, Mode *m, unsigned int index)
 {
 	const char *path = g_getenv("TEST_ARGS");
 	char *args = NULL;
@@ -11,7 +11,14 @@ launch(Data *d, const char *url)
 	size_t n, len = strlen(suffix);
 
 	unlink(path);
-	assert(open_url(d, url));
+	if (m) {
+		char *input = g_strdup(active.input);
+
+		assert(webnav_result(m, MENU_OK, &input, index) == MODE_EXIT);
+		g_free(input);
+	} else {
+		assert(open_url(d, url));
+	}
 	for (i = 0; i < 100; i++) {
 		if (g_file_get_contents(path, &args, NULL, NULL)) {
 			n = strlen(args);
@@ -53,9 +60,32 @@ main(int argc, char **argv)
 	assert(!open_url(d, "https://example.test/\n"));
 	assert(!d->exec);
 	g_clear_pointer(&d->error, g_free);
-	launch(d, "HTTPS://example.test/");
-	launch(d, "file:///tmp/test.html");
-	launch(d, "https://example.test/");
+	if (has_nicknames(d)) {
+		/* Enter arrives even before preprocessing builds a new line map. */
+		active.input = "AA";
+		assert(!d->priority);
+		check_launch(d, "https://a.test", &m, 1);
+		/* Enter arrives before the nickname-selection idle callback. */
+		active.input = "AA";
+		g_free(preprocess_input(&m, active.input));
+		assert(d->priority && d->restore_source);
+		check_launch(d, "https://a.test", &m, 1);
+		/* A superseded rank must not launch any stale result. */
+		active.input = "AA";
+		g_free(preprocess_input(&m, active.input));
+		active.input = "different";
+		unlink(g_getenv("TEST_ARGS"));
+		assert(webnav_result(&m, MENU_OK, NULL, 1) == RELOAD_DIALOG);
+		assert(!g_file_test(g_getenv("TEST_ARGS"), G_FILE_TEST_EXISTS));
+		/* A manually chosen row after idle must still be honored. */
+		active.input = "AA";
+		g_free(preprocess_input(&m, active.input));
+		idle();
+		check_launch(d, "https://b.test", &m, 1);
+	}
+	check_launch(d, "HTTPS://example.test/", NULL, 0);
+	check_launch(d, "file:///tmp/test.html", NULL, 0);
+	check_launch(d, "https://example.test/", NULL, 0);
 	assert(g_file_get_contents(g_getenv("TEST_ARGS"), &args, NULL, NULL));
 	puts(args);
 	g_free(args);

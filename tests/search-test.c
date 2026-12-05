@@ -143,6 +143,17 @@ main(int argc, char **argv)
 	assert_launch(&m, MENU_OK, 2, "https://www.google.com/search?q=arch");
 	assert(s->rows == cached); /* Cache hit reuses the immutable array. */
 	assert(!strcmp(search_row(s, 1), "arch linux"));
+	/* Equal-sized cache hits replace the contents and still request a reload. */
+	type(&m, "equal size");
+	cancel(s);
+	assert(parse_text(s, "[\"q\",[\"different one\",\"different two\",\"different three\"]]"));
+	cache_store(s);
+	n = reloads;
+	type(&m, "arch");
+	assert(reloads > n && search_count(s) == 4 && !strcmp(search_row(s, 1), "arch linux"));
+	n = reloads;
+	type(&m, "equal size");
+	assert(reloads > n && search_count(s) == 4 && !strcmp(search_row(s, 1), "different one"));
 	/* An input pointer may alias a suggestion owned by the current array. */
 	type(&m, "uncached");
 	cancel(s);
@@ -263,6 +274,23 @@ main(int argc, char **argv)
 	assert(action(&m, MENU_CUSTOM_COMMAND | 5, 0) == RESET_DIALOG);
 	assert(d->current == FOLDERS);
 	webnav_destroy(&m);
+	/* A build lacking either helper group must not even schedule HTTP work. */
+	for (i = 0; i < 2; i++) {
+		start(&m, "bookmarks");
+		d = m.private_data;
+		if (i)
+			view.reload = NULL;
+		else
+			view.available = FALSE;
+		action(&m, MENU_CUSTOM_COMMAND | 4, 0);
+		s = d->search;
+		assert(!s->live);
+		n = reloads;
+		type(&m, "typed only");
+		assert(!s->source && !s->multi && !s->initialized && reloads == n);
+		assert_launch(&m, MENU_CUSTOM_INPUT, 0, "https://www.google.com/search?q=typed%20only");
+		webnav_destroy(&m);
+	}
 	puts("Google Search regression: PASS");
 	return 0;
 }

@@ -117,6 +117,11 @@ with tempfile.TemporaryDirectory(prefix="webnav-native-") as tmp:
         key("Return")
 
     run("exact nickname overrides saved row", "nicknames", exact, "https://a.test/")
+    run("save a different nickname again", "nicknames", lambda: key("Down", "Escape"))
+    def rapid_exact():
+        subprocess.run(["xdotool", "key", "--clearmodifiers", "--delay", "0", "a", "a", "Return"],
+                       check=True, timeout=5)
+    run("rapid exact nickname and Enter", "nicknames", rapid_exact, "https://a.test/")
     run("cycle to Folders and open child", "bookmarks",
         lambda: (key("Shift+Right"), key("Return"), key("Down", "Return")), "https://child.test/")
     run("cycle through Nicknames to History", "bookmarks",
@@ -188,6 +193,15 @@ with tempfile.TemporaryDirectory(prefix="webnav-native-") as tmp:
 
             run("query edit resets highlighted cached suggestion", "search", cached_edit,
                 "https://www.google.com/search?q=arch", plugin=plugin)
+
+            def cached_choice():
+                suggestions("arch", "arch")
+                suggestions("x", "archx")
+                key("BackSpace")
+                key("Down", "Return")
+
+            run("equal-sized cached suggestions replace old rows", "search", cached_choice,
+                "https://www.google.com/search?q=arch%20first", plugin=plugin)
         finally:
             server.shutdown()
             thread.join()

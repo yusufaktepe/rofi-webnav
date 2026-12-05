@@ -32,7 +32,7 @@ struct Search {
 	char *body;
 	size_t length;
 	guint source;
-	gboolean initialized;
+	gboolean initialized, live;
 	const char *(*input)(gpointer);
 	void (*reload)(gpointer);
 	gpointer data;
@@ -61,7 +61,7 @@ cancel(Search *s)
 }
 
 Search *
-search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data)
+search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer data, gboolean live)
 {
 	Search *s = g_new0(Search, 1);
 	const char *limit = g_getenv("ROFI_WEBNAV_SUGGESTION_LIMIT");
@@ -81,6 +81,7 @@ search_new(const char *(*input)(gpointer), void (*reload)(gpointer), gpointer da
 	s->input = input;
 	s->reload = reload;
 	s->data = data;
+	s->live = live;
 	return s;
 }
 
@@ -333,22 +334,22 @@ search_update(Search *s, const char *input)
 	g_free(s->query);
 	s->query = query;
 	s->error = NULL;
-	if (*query && s->limit)
+	if (*query && s->live && s->limit)
 		cached = cache_lookup(s);
 	/* On cache hits, borrow the immutable array without allocating an empty one. */
 	if (cached)
 		g_ptr_array_ref(cached);
 	g_ptr_array_unref(s->rows);
 	s->rows = cached ? cached : g_ptr_array_new_with_free_func(g_free);
-	if (*query && s->limit && !cached) {
+	if (*query && s->live && s->limit && !cached) {
 		if (strlen(query) <= MAX_QUERY)
 			s->source = g_timeout_add(DEBOUNCE_MS, request, s);
 		else
 			s->error = "Query too long for live suggestions";
 	}
-	/* Rofi already refilters on input changes. Reload only when its row
-	 * count or error message needs updating; asynchronous replies still reload. */
-	if (count != search_count(s) || had_error || s->error)
+	/* A cache hit can replace every suggestion without changing the count.
+	 * Plain typed-query edits still use Rofi's normal refilter. */
+	if (s->live && (count != search_count(s) || (cached && cached->len) || had_error || s->error))
 		s->reload(s->data);
 	return TRUE;
 }

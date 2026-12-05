@@ -119,15 +119,17 @@ copy_file(const char *src, const char *dst, GError **error)
 }
 
 static char *
-database_snapshot(GArray *entries, const char *path, DbReader reader, sqlite3_int64 limit)
+database_snapshot(GArray *entries, const char *path, DbReader reader, sqlite3_int64 limit,
+    gboolean *retry)
 {
 	Snapshot files[G_N_ELEMENTS(suffixes)] = { 0 };
 	struct stat st;
 	GError *err = NULL;
 	char *dir, *base, *shm, *error = NULL;
 	unsigned int i;
-	int exists;
+	int exists, rc;
 
+	*retry = FALSE;
 	dir = g_dir_make_tmp("rofi-webnav-XXXXXX", &err);
 	if (!dir) {
 		error = g_strdup(err->message);
@@ -150,20 +152,28 @@ database_snapshot(GArray *entries, const char *path, DbReader reader, sqlite3_in
 	for (i = 0; i < G_N_ELEMENTS(files); i++) {
 		if (files[i].exists && !copy_file(files[i].src, files[i].dst, &err)) {
 			error = g_strdup(err->message);
+			/* A disappearing journal/WAL may simply have been checkpointed. */
+			*retry = i != 0 && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
 			g_error_free(err);
 			goto done;
 		}
 	}
 	for (i = 0; i < G_N_ELEMENTS(files); i++) {
 		exists = file_state(files[i].src, &st);
+		if (exists < 0) {
+			error = g_strdup_printf("Cannot stat %s: %s", files[i].src, g_strerror(errno));
+			goto done;
+		}
 		if (exists != files[i].exists ||
 		    (exists && !same_stat(&files[i].st, &st))) {
+			*retry = TRUE;
 			error = g_strdup("Browser database changed while copying");
 			goto done;
 		}
 	}
 	/* Recovery may write to the private copy, never to the browser's DB. */
-	error = database_read(entries, base, SQLITE_OPEN_READWRITE, NULL, reader, limit);
+	error = database_read(entries, base, SQLITE_OPEN_READWRITE, &rc, reader, limit);
+	*retry = (rc & 0xff) == SQLITE_BUSY || (rc & 0xff) == SQLITE_LOCKED;
 done:
 	shm = g_strconcat(base, "-shm", NULL);
 	g_unlink(shm);
@@ -184,6 +194,7 @@ database_load(GArray *entries, const char *path, DbReader reader, sqlite3_int64 
 {
 	char *error;
 	int rc, i;
+	gboolean retry;
 
 	error = database_read(entries, path, SQLITE_OPEN_READONLY, &rc, reader, limit);
 	if (!error)
@@ -201,8 +212,8 @@ database_load(GArray *entries, const char *path, DbReader reader, sqlite3_int64 
 	for (i = 0; i < 3; i++) {
 		g_free(error);
 		g_array_set_size(entries, 0);
-		error = database_snapshot(entries, path, reader, limit);
-		if (!error)
+		error = database_snapshot(entries, path, reader, limit, &retry);
+		if (!error || !retry)
 			break;
 		if (i < 2)
 			g_usleep(50000);

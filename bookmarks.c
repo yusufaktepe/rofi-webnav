@@ -188,14 +188,25 @@ chromium_bookmarks(Data *d, GArray *entries)
 {
 	char *local = g_build_filename(d->profile, "Bookmarks", NULL);
 	char *account = g_build_filename(d->profile, "AccountBookmarks", NULL);
-	char *error = NULL;
+	char *error = NULL, *account_error = NULL, *combined;
 	gboolean have_local = g_file_test(local, G_FILE_TEST_EXISTS);
 	gboolean have_account = g_file_test(account, G_FILE_TEST_EXISTS);
 
 	if (have_local || !have_account)
 		error = bookmarks_json(entries, local, has_nicknames(d), FALSE);
-	if (!error && have_account)
-		error = bookmarks_json(entries, account, has_nicknames(d), TRUE);
+	if (have_account)
+		account_error = bookmarks_json(entries, account, has_nicknames(d), TRUE);
+	if (account_error) {
+		combined = error ? g_strdup_printf("Local: %s; Account: %s", error, account_error)
+		    : g_strdup_printf("Account: %s", account_error);
+		g_free(error);
+		g_free(account_error);
+		error = combined;
+	} else if (error) {
+		combined = g_strdup_printf("Local: %s", error);
+		g_free(error);
+		error = combined;
+	}
 	g_free(local);
 	g_free(account);
 	return error;

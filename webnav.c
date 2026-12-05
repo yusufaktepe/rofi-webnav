@@ -138,6 +138,20 @@ restore_later(Mode *sw)
 		d->restore_source = g_idle_add_full(G_PRIORITY_HIGH_IDLE, restore_idle, sw, NULL);
 }
 
+static gboolean
+exact_ranked(const Data *d, const char *input)
+{
+	char *query;
+	gboolean match;
+
+	if (!d->priority || !input || !*input)
+		return FALSE;
+	query = g_utf8_casefold(input, -1);
+	match = !strcmp(d->ranked[0]->nickname, query);
+	g_free(query);
+	return match;
+}
+
 /* Rofi retains the highlighted row across refiltering. Select the exact
  * nickname after the new line map has been built, not during preprocessing. */
 static gboolean
@@ -146,19 +160,10 @@ nickname_select_idle(gpointer ptr)
 	Mode *sw = ptr;
 	Data *d = sw->private_data;
 	RofiViewState *state = active_view(sw);
-	const char *input;
-	char *query;
 
 	d->restore_source = 0;
-	if (!d->priority || !state)
-		return G_SOURCE_REMOVE;
-	input = view.input(state);
-	if (!input || !*input)
-		return G_SOURCE_REMOVE;
-	query = g_utf8_casefold(input, -1);
-	if (!strcmp(d->ranked[0]->nickname, query))
+	if (state && exact_ranked(d, view.input(state)))
 		select_row(state, 0);
-	g_free(query);
 	return G_SOURCE_REMOVE;
 }
 
@@ -255,14 +260,15 @@ preprocess_input(Mode *sw, const char *input)
 	return g_strdup(input);
 }
 
-/* Load data only once, retrying on a later visit if reading failed. */
+/* Cache usable data, including partial Chromium bookmarks. Retry an
+ * unsuccessful read on a later visit only if there is nothing to display. */
 static void
 list_load(Data *d)
 {
 	View source = d->current == HISTORY ? HISTORY : BOOKMARKS;
 	List *list = &d->lists[source];
 
-	if (!list->entries || list->error) {
+	if (!list->entries || (list->error && !list->entries->len)) {
 		if (!list->entries) {
 			list->entries = g_array_new(FALSE, FALSE, sizeof(Entry));
 			g_array_set_clear_func(list->entries, entry_free);
@@ -274,7 +280,7 @@ list_load(Data *d)
 			list->error = bookmarks_load(d, list->entries);
 		else
 			list->error = history_load(d, list->entries);
-		if (list->error) {
+		if (list->error && (source == HISTORY || d->browser->kind == FIREFOX)) {
 			g_array_set_size(list->entries, 0);
 			if (source == BOOKMARKS)
 				d->folder = ROOT;
@@ -282,7 +288,8 @@ list_load(Data *d)
 	}
 	if (source == HISTORY)
 		return;
-	if (d->current == FOLDERS && !d->folder_restored && !list->error) {
+	if (d->current == FOLDERS && !d->folder_restored &&
+	    (!list->error || list->entries->len)) {
 		folder_restore(d);
 		d->folder_restored = TRUE;
 	}
@@ -297,7 +304,7 @@ view_load(Mode *sw)
 	if (d->current == SEARCH) {
 		d->priority = 0;
 		if (!d->search)
-			d->search = search_new(search_input, search_reload, sw);
+			d->search = search_new(search_input, search_reload, sw, view.available && view.reload);
 	} else {
 		if (d->search)
 			search_update(d->search, "");
@@ -628,12 +635,52 @@ navigate_folder(Mode *sw, const Entry *e)
 	return RESET_DIALOG;
 }
 
+/* Accept an exact nickname even if Enter precedes refiltering or its idle
+ * selection. Once selection has completed, respect manual row navigation. */
+static Entry *
+accept_entry(const Mode *sw, unsigned int index, const char *input, gboolean pending)
+{
+	Data *d = sw->private_data;
+	Entry *e = NULL;
+	char *query;
+	unsigned int i;
+
+	if (d->current != HISTORY && d->nicknamed && d->nicknamed->len && input && *input) {
+		query = g_utf8_casefold(input, -1);
+		if (d->priority && !strcmp(d->ranked[0]->nickname, query)) {
+			if (pending)
+				index = 0;
+		} else {
+			for (i = 0; i < d->nicknamed->len; i++) {
+				e = g_ptr_array_index(d->nicknamed, i);
+				if (!strcmp(e->nickname, query)) {
+					g_free(query);
+					return e;
+				}
+			}
+			/* Never use an old ranked line map for a different query. */
+			if (d->priority) {
+				g_free(query);
+				return NULL;
+			}
+		}
+		g_free(query);
+	}
+	return get_entry(sw, index);
+}
+
 static ModeMode
 webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 {
 	Data *d = sw->private_data;
 	Entry *e;
 	gboolean search_reset = d->current == SEARCH && d->restore_source;
+	gboolean nickname_pending = d->priority && d->restore_source;
+	const char *query = input && *input ? *input : NULL;
+	RofiViewState *state;
+
+	if (!query && (retv & MENU_OK) && d->current != SEARCH && (state = active_view(sw)))
+		query = view.input(state);
 
 	if (input && *input && !**input)
 		d->priority = 0;
@@ -653,7 +700,7 @@ webnav_result(Mode *sw, int retv, char **input, unsigned int index)
 		return launch_search(sw, input && *input ? *input : search_input(sw),
 		    (retv & MENU_CUSTOM_INPUT) || search_reset ? G_MAXUINT : index);
 	if (retv & MENU_OK) {
-		e = get_entry(sw, index);
+		e = accept_entry(sw, index, query, nickname_pending);
 		if (!e)
 			return RELOAD_DIALOG;
 		if (!e->url)
